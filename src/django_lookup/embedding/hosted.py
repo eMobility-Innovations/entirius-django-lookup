@@ -5,7 +5,8 @@
 """Everything a hosted (HTTP) provider does apart from shaping its request body.
 
 Batching, bounded parallelism, dimension validation and response decoding are identical whatever
-the vendor; only the payload differs, so that is the single abstract hook.
+the vendor; only the payload differs, so that is the single abstract hook. A backend that answers in
+another shape or caps the batch lower overrides `vectors(body)` / `batch_size` — nothing else.
 """
 
 from abc import abstractmethod
@@ -27,6 +28,15 @@ class HostedEmbeddingProvider(EmbeddingProvider):
     def payload(self, images: list[bytes]) -> dict:
         """Vendor-specific request body for one batch."""
 
+    @property
+    def batch_size(self) -> int:
+        """Most images one request may carry; a backend with a lower documented cap overrides it."""
+        return transport.MAX_BATCH
+
+    def vectors(self, body: dict) -> list[list[float]]:
+        """The vectors of one response, in input order. Default: the OpenAI `data[].embedding` shape."""
+        return _vectors_of(body)
+
     def embed_images(self, images: list[bytes]) -> list[EmbeddingResult]:
         if not images:
             return []
@@ -35,17 +45,17 @@ class HostedEmbeddingProvider(EmbeddingProvider):
     def info(self) -> ProviderInfo:
         """One probe image down the real path — the only way to learn the dimension actually returned."""
         body = self._post([probe_bytes()])
-        return ProviderInfo(model_id=body.get("model") or self.config.model, dim=len(_vectors_of(body)[0]))
+        return ProviderInfo(model_id=body.get("model") or self.config.model, dim=len(self.vectors(body)[0]))
 
     def _vectors(self, images: list[bytes]) -> list[list[float]]:
-        chunks = transport.batches(images)
+        chunks = transport.batches(images, self.batch_size)
         if len(chunks) == 1:
             return self._batch(chunks[0])
         with ThreadPoolExecutor(max_workers=get_embed_concurrency()) as pool:
             return [vector for chunk in pool.map(self._batch, chunks) for vector in chunk]
 
     def _batch(self, images: list[bytes]) -> list[list[float]]:
-        vectors = _vectors_of(self._post(images))
+        vectors = self.vectors(self._post(images))
         if len(vectors) != len(images):
             raise EmbeddingError(f"embedding backend returned {len(vectors)} vectors for {len(images)} images")
         for vector in vectors:

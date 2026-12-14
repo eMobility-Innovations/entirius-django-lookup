@@ -10,17 +10,19 @@ from django.core.exceptions import ImproperlyConfigured
 from django.test import override_settings
 
 from django_lookup.embedding import transport
-from django_lookup.enums import DecisionAuto
+from django_lookup.enums import DecisionAuto, ImageMode
 from django_lookup.management.commands import lookup_doctor
 from django_lookup.models import Fingerprint
 from django_lookup.services import image_service, vision_service
 from django_lookup.services.image_service import QueryImage
 from django_lookup.services.query_parser import ParsedQuery
 from django_lookup.services.scoring import FLAG_BRAND_CONFLICT, FLAG_IMAGE_ONLY, PairScore
+from django_lookup.settings import image_mode
 from django_lookup.vision.base import Listing, Verdict, VisionConfig, VisionError, VisionProvider, VisionUnparsed
 from django_lookup.vision.chat_provider import ChatVisionProvider
 from django_lookup.vision.factory import get_vision_provider
 from django_lookup.vision.parsing import parse_verdict
+from tests import images
 
 URL = "https://93.184.216.34/v1/chat/completions"
 FAKE = "tests.test_vision.FakeVision"
@@ -50,11 +52,25 @@ def _vision(monkeypatch):
         yield
 
 
-def _scored(*decisions: str, flags: frozenset[str] = frozenset()) -> list:
-    rows = [Fingerprint(kind="fake", ref=str(index), name_norm=f"item {index}") for index in range(len(decisions))]
+def _row(index: int, vector_rank: int | None) -> Fingerprint:
+    row = Fingerprint(kind="fake", ref=str(index), name_norm=f"item {index}")
+    row.vector_rank = vector_rank  # what blocking.candidates tags
+    return row
+
+
+def _scored(*decisions: str, flags: frozenset[str] = frozenset(), ranks: list | None = None) -> list:
+    """Candidates in score order; by default each is also the embedding leg's next-nearest (the suite's
+    settings have an embedding provider and LOOKUP_VISION on -> mode embedding+vision)."""
+    ranks = list(range(len(decisions))) if ranks is None else ranks
+    rows = [_row(index, rank) for index, rank in enumerate(ranks)]
     return [
-        (row, PairScore(score=60, decision=d, reasons=[], flags=flags)) for row, d in zip(rows, decisions, strict=True)
+        (row, PairScore(score=60 - index, decision=d, reasons=[], flags=flags))
+        for index, (row, d) in enumerate(zip(rows, decisions, strict=True))
     ]
+
+
+def _judged() -> set[str]:
+    return {candidate for _, candidate in FakeVision.CALLS}
 
 
 def _decisions(scored: list) -> list[str]:
@@ -221,17 +237,93 @@ def test_a_failing_model_leaves_the_decision_but_says_so(failure, code, caplog):
     assert warnings == [vision_service.WARNING_VISION_UNAVAILABLE] and "vision check" in caplog.text
 
 
-def test_only_the_top_k_verifiable_candidates_with_a_picture_are_checked(monkeypatch):
+def test_a_candidate_without_a_picture_is_skipped_not_replaced(monkeypatch):
     monkeypatch.setattr(image_service, "catalog_image_source", lambda row: "" if row.ref == "1" else "https://x/y.jpg")
-    decisions = [
-        DecisionAuto.NO_MATCH,
-        DecisionAuto.REVIEW,
-        DecisionAuto.REVIEW,
-        DecisionAuto.MATCH,
-        DecisionAuto.REVIEW,
-    ]
-    vision_service.verify(QUERY, IMAGE, _scored(*decisions))
-    assert [candidate for _, candidate in FakeVision.CALLS] == ["item 2", "item 3"]  # 1 has no picture, 4 is past top_k
+    vision_service.verify(QUERY, IMAGE, _scored(*[DecisionAuto.REVIEW] * 5))
+    assert _judged() == {"item 0", "item 2"}  # 1 has no picture, 3 and 4 are past top_k
+
+
+# --- the three modes: which candidates the model judges ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("enabled", "embedding", "vision", "mode"),
+    [
+        (True, "http", FAKE, ImageMode.EMBEDDING_VISION),
+        (True, "http", "none", ImageMode.EMBEDDING),
+        (True, "none", FAKE, ImageMode.VISION),
+        (True, "none", "none", ImageMode.HASH_ONLY),
+        (False, "http", FAKE, ImageMode.OFF),
+    ],
+)
+def test_the_mode_is_read_from_the_three_settings(enabled, embedding, vision, mode):
+    with override_settings(
+        LOOKUP_IMAGE_ENABLED=enabled, LOOKUP_EMBEDDING={"provider": embedding}, LOOKUP_VISION={"provider": vision}
+    ):
+        assert image_mode() == mode
+
+
+def test_embedding_plus_vision_judges_exactly_the_embedding_top_k():
+    # Score order: two text-only hits first, then the embedding neighbours ranked 3, 0, 4, 1, 2.
+    ranks = [None, None, 3, 0, 4, 1, 2]
+    scored, _ = vision_service.verify(QUERY, IMAGE, _scored(*[DecisionAuto.REVIEW] * 7, ranks=ranks))
+    assert _judged() == {"item 3", "item 5", "item 6"}  # vector_rank 0, 1, 2 — never the text hits
+    assert [pair.reasons[-1].code for _, pair in scored[:3]] == ["vision_verdict"] * 3
+
+
+def test_embedding_plus_vision_without_embedding_neighbours_makes_no_call():
+    """A degraded query vector means the embedding leg retrieved nothing — the model is not asked to
+    judge the text hits instead."""
+    vision_service.verify(QUERY, IMAGE, _scored(DecisionAuto.REVIEW, DecisionAuto.MATCH, ranks=[None, None]))
+    assert FakeVision.CALLS == []
+
+
+def test_embedding_only_makes_zero_vision_calls():
+    with override_settings(LOOKUP_VISION={"provider": "none"}):
+        scored = _scored(DecisionAuto.REVIEW, DecisionAuto.NO_MATCH)
+        assert image_mode() == ImageMode.EMBEDDING
+        assert vision_service.verify(QUERY, IMAGE, scored) == (scored, [])
+    assert FakeVision.CALLS == []
+
+
+def test_vision_only_judges_the_top_k_of_the_text_pool_whatever_their_decision():
+    decisions = [DecisionAuto.MATCH, DecisionAuto.NO_MATCH, DecisionAuto.REVIEW, DecisionAuto.REVIEW]
+    with override_settings(LOOKUP_EMBEDDING={"provider": "none"}):
+        assert image_mode() == ImageMode.VISION
+        vision_service.verify(QUERY, IMAGE, _scored(*decisions, ranks=[None] * 4))
+    assert _judged() == {"item 0", "item 1", "item 2"}  # the best-scored three, no_match included
+
+
+def test_vision_only_never_calls_the_embedding_backend(monkeypatch):
+    def refuse():
+        raise AssertionError("mode vision must not reach the embedding backend")
+
+    monkeypatch.setattr(image_service, "get_embedding_provider", refuse)
+    with override_settings(LOOKUP_EMBEDDING={"provider": "none"}):
+        prepared = image_service.prepare_query(images.encode(images.product_image(7)))
+    assert prepared.vector is None and prepared.degraded is False and prepared.data
+
+
+def test_same_lifts_no_match_to_review_never_straight_to_match():
+    scored, _ = vision_service.verify(QUERY, IMAGE, _scored(DecisionAuto.NO_MATCH))
+    assert _decisions(scored) == [DecisionAuto.REVIEW]
+
+
+def test_a_conflicted_no_match_is_not_lifted():
+    flags = frozenset({FLAG_BRAND_CONFLICT})
+    scored, _ = vision_service.verify(QUERY, IMAGE, _scored(DecisionAuto.NO_MATCH, flags=flags))
+    assert _decisions(scored) == [DecisionAuto.NO_MATCH]
+
+
+def test_a_confirmed_candidate_moves_ahead_within_its_decision(monkeypatch):
+    answers = {"item 0": Verdict("different", 0.9, "x"), "item 1": Verdict("unsure", 0.9, "x")}
+    # Answer by candidate, not through the shared ANSWER: the calls run in worker threads.
+    monkeypatch.setattr(
+        FakeVision, "compare", lambda self, query, candidate: answers.get(candidate.name, Verdict("same", 0.9, "x"))
+    )
+    scored, _ = vision_service.verify(QUERY, IMAGE, _scored(*[DecisionAuto.REVIEW] * 3))
+    # item 2 lifted to match leads; then unsure item 1; the vetoed-but-already-review item 0 last.
+    assert [row.ref for row, _ in scored] == ["2", "1", "0"]
 
 
 def test_no_query_picture_means_no_call():
@@ -251,3 +343,19 @@ def test_the_doctor_passes_a_model_that_reads_the_pictures(monkeypatch):
         FakeVision, "compare", lambda self, a, b: Verdict("same" if a.image == b.image else "different", 1, "")
     )
     assert lookup_doctor._vision_check().ok is True
+
+
+def test_the_doctor_in_vision_mode_skips_every_embedding_probe(monkeypatch):
+    def refuse():
+        raise AssertionError("mode vision must not reach the embedding backend")
+
+    monkeypatch.setattr(lookup_doctor, "get_embedding_provider", refuse)
+    with override_settings(LOOKUP_EMBEDDING={"provider": "none"}):
+        checks = [
+            lookup_doctor._settings_check(),
+            lookup_doctor._provider_check(),
+            lookup_doctor._discrimination_check(),
+        ]
+        worker = lookup_doctor._worker_check(timeout=1)
+    assert all(check.ok for check in [*checks, worker])
+    assert "mode=vision" in checks[0].detail and all("skipped" in check.detail for check in [*checks[1:], worker])

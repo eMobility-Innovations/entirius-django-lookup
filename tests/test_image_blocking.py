@@ -105,6 +105,25 @@ def test_a_text_hit_and_an_image_hit_end_up_in_one_pool():
     assert {row.ref for row in candidates(parsed, SCOPE, image=_image(query))} == {"SKU-TEXT", "SKU-IMAGE"}
 
 
+def test_every_candidate_says_where_the_embedding_leg_ranked_it():
+    """`vector_rank` is what the vision verifier reads in mode embedding+vision (docs/vision.md § Modes)."""
+    query = unit_vector(6)
+    _row("SKU-TEXT", name_norm="wiertarka udarowa bosch")
+    _row("SKU-NEAR", image_vec=similar_to(query, 0.99), vec_model=MODEL)
+    _row("SKU-FAR", image_vec=similar_to(query, 0.80, seed=3), vec_model=MODEL)
+    # Found by the text legs too, so the pool keeps the trigram leg's instance of it.
+    _row("SKU-BOTH", name_norm="wiertarka udarowa bosch", image_vec=similar_to(query, 0.90, seed=5), vec_model=MODEL)
+    parsed = parse(LookupQuery(q="wiertarka udarowa bosch"))
+    ranks = {row.ref: row.vector_rank for row in candidates(parsed, SCOPE, image=_image(query))}
+    assert ranks == {"SKU-TEXT": None, "SKU-NEAR": 0, "SKU-BOTH": 1, "SKU-FAR": 2}
+
+
+def test_without_a_query_vector_nothing_has_a_vector_rank():
+    _row("SKU-TEXT", name_norm="wiertarka udarowa bosch", image_vec=unit_vector(7), vec_model=MODEL)
+    parsed = parse(LookupQuery(q="wiertarka udarowa bosch"))
+    assert [row.vector_rank for row in candidates(parsed, SCOPE, image=_image(None))] == [None]
+
+
 def test_no_image_means_no_image_legs():
     _row("SKU-NEAR", phash=_flip(QUERY_HASH, 1))
     assert candidates(EMPTY, SCOPE) == []

@@ -10,6 +10,8 @@ Only EMBEDDING_DIM (constants.py) is frozen at import: it shapes the halfvec col
 
 from django.conf import settings
 
+from django_lookup.enums import ImageMode
+
 DEFAULT_EMBEDDING: dict = {"provider": "none"}
 DEFAULT_VISION: dict = {"provider": "none"}
 DEFAULT_THRESHOLDS: dict[str, int] = {"match": 75, "review": 45}
@@ -30,12 +32,23 @@ def get_embedding() -> dict:
 
 
 def get_vision() -> dict:
-    """Vision (chat) model that re-checks the top candidates; {"provider": "none"} turns it off."""
+    """Vision (chat) model that judges the mode's top candidates; {"provider": "none"} turns it off."""
     return getattr(settings, "LOOKUP_VISION", DEFAULT_VISION)
 
 
 def image_enabled() -> bool:
     return getattr(settings, "LOOKUP_IMAGE_ENABLED", False)
+
+
+def image_mode() -> ImageMode:
+    """The mode the three settings above add up to — a reading, not a knob (docs/vision.md § Modes)."""
+    if not image_enabled():
+        return ImageMode.OFF
+    embedding = get_embedding().get("provider", "none") != "none"
+    vision = get_vision().get("provider", "none") != "none"
+    if embedding:
+        return ImageMode.EMBEDDING_VISION if vision else ImageMode.EMBEDDING
+    return ImageMode.VISION if vision else ImageMode.HASH_ONLY
 
 
 def get_thresholds() -> dict[str, int]:

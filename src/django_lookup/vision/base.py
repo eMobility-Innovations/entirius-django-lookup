@@ -5,8 +5,8 @@
 """Vision provider contract — a chat model that looks at two product listings and says whether they
 are the same product.
 
-It never retrieves: blocking and scoring pick the candidates, the model only re-checks the top few
-(docs/vision.md). Like the embedding providers, an implementation is an HTTP client, nothing more.
+It never retrieves: blocking picks the candidates and the image mode decides which `top_k` of them the
+model judges (docs/vision.md § Modes). Like the embedding providers, an implementation is an HTTP client, nothing more.
 """
 
 from abc import ABC, abstractmethod

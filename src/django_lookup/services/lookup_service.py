@@ -221,17 +221,16 @@ def _pipeline(
 ) -> tuple[ParsedQuery, list[_Scored], list[str]]:
     """Parse, block and score — the one pass shared by `search` and `check`; `rank` orders the cut.
 
-    `verify` (check only) lets the vision model re-check the top candidates — docs/vision.md."""
+    `verify` (check only) lets the vision model judge the candidates its mode picks, before the `limit`
+    cut, so an embedding neighbour the score ranked low is still judged — docs/vision.md § Modes."""
     parsed = query_parser.parse(query)
     scope, warnings = _scope(query)
     image, image_warnings = _query_image(query, image_data)
     rows = blocking.candidates(parsed, scope, image=image) if scope else []
     scored = [(row, score_pair(parsed, row, image)) for row in rows]
     scored.sort(key=rank, reverse=True)
-    scored, vision_warnings = (
-        vision_service.verify(parsed, image, scored[: query.limit]) if verify else (scored[: query.limit], [])
-    )
-    return parsed, scored, warnings + image_warnings + vision_warnings
+    scored, vision_warnings = vision_service.verify(parsed, image, scored) if verify else (scored, [])
+    return parsed, scored[: query.limit], warnings + image_warnings + vision_warnings
 
 
 def search(query: LookupQuery, image_data: bytes | None = None) -> SearchResult:

@@ -25,8 +25,8 @@ call time, so `override_settings` and the host always win — except `dim`, see 
 | Setting | Default | Meaning |
 |---|---|---|
 | `LOOKUP_PROVIDERS` | `{}` | kind → dotted module implementing `providers/base.py` |
-| `LOOKUP_EMBEDDING` | `{"provider": "none"}` | `{provider, url, model, dim, api_key, timeout_s}` — see *Embedding backend* |
-| `LOOKUP_VISION` | `{"provider": "none"}` | `{provider, url, model, api_key, timeout_s, concurrency, top_k, threshold, lift_image_only, extra_body}` — optional chat model re-checking the top candidates, see `vision.md` |
+| `LOOKUP_EMBEDDING` | `{"provider": "none"}` | `{provider, url, model, dim, api_key, timeout_s, request_shape}` — see *Embedding backend*; `request_shape` (`http` only, default `"openai"`) is in `embedding.md` § Request shapes |
+| `LOOKUP_VISION` | `{"provider": "none"}` | `{provider, url, model, api_key, timeout_s, concurrency, top_k, threshold, lift_image_only, extra_body}` — optional chat model judging a few candidates; with `LOOKUP_EMBEDDING` it decides the image mode (`embedding+vision`, `embedding`, `vision`), see `vision.md` § Modes |
 | `LOOKUP_IMAGE_ENABLED` | `False` | image layer on/off; `False` keeps pHash, drops vectors |
 | `LOOKUP_EMBED_ALLOWED_HOSTS` | `[]` | private hosts the embedding client and the worker's catalog-image fetch may reach — never the request's `image_url` (`operations.md` § Outbound fetches) |
 | `LOOKUP_EMBED_CONCURRENCY` | `2` | embedding batches in flight per process — the GPU is shared |

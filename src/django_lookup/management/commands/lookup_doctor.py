@@ -17,11 +17,12 @@ from django.db import connection
 from PIL import Image
 
 from django_lookup.constants import EMBEDDING_DIM
-from django_lookup.embedding.base import PROVIDER_NONE, EmbeddingError
+from django_lookup.embedding.base import EmbeddingError
 from django_lookup.embedding.factory import current_model_id, dimension_mismatch, get_embedding_provider
+from django_lookup.enums import ImageMode
 from django_lookup.models import Fingerprint
 from django_lookup.services import image_prep
-from django_lookup.settings import image_enabled
+from django_lookup.settings import image_enabled, image_mode
 from django_lookup.tasks import probe_embedding
 from django_lookup.vision.base import DIFFERENT, SAME, Listing, VisionError
 from django_lookup.vision.factory import get_vision_provider
@@ -67,11 +68,27 @@ class Command(BaseCommand):
 
 
 def _settings_check() -> Check:
+    mode = image_mode()
+    if mode == ImageMode.OFF:
+        return Check("settings", True, "mode=off: LOOKUP_IMAGE_ENABLED is False — the image layer is off on purpose")
+    if mode == ImageMode.HASH_ONLY:
+        return Check(
+            "settings", False, 'LOOKUP_IMAGE_ENABLED is True but the provider is "none" and LOOKUP_VISION is off'
+        )
+    if mode == ImageMode.VISION:
+        return Check(
+            "settings", True, "mode=vision: no embedding backend, the vision model judges the text legs' candidates"
+        )
+    return Check("settings", True, f"mode={mode}: image layer on, vec_model={current_model_id()}")
+
+
+def _no_embedding_backend() -> str:
+    """Why the embedding probes are skipped, or "" when there is a backend to probe."""
     if not image_enabled():
-        return Check("settings", True, "LOOKUP_IMAGE_ENABLED is False — the image layer is off on purpose")
-    if (model := current_model_id()) == PROVIDER_NONE:
-        return Check("settings", False, 'LOOKUP_IMAGE_ENABLED is True but the provider is "none"')
-    return Check("settings", True, f"image layer on, vec_model={model}")
+        return "skipped, the image layer is off"
+    if image_mode() == ImageMode.VISION:
+        return 'skipped, no embedding backend in mode=vision (LOOKUP_EMBEDDING provider "none")'
+    return ""
 
 
 def _column_check() -> Check:
@@ -104,8 +121,8 @@ def _index_check() -> Check:
 
 def _provider_check() -> Check:
     """A real embedding call from this process — what the web tier can actually do right now."""
-    if not image_enabled():
-        return Check("provider", True, "skipped, the image layer is off")
+    if skipped := _no_embedding_backend():
+        return Check("provider", True, skipped)
     try:
         info = get_embedding_provider().info()
     except EmbeddingError as exc:
@@ -124,8 +141,8 @@ def _discrimination_check() -> Check:
     string instead of decoding it, and every catalog photo shares that prefix, so the whole
     catalog collapses onto one vector. Nothing raises; recall simply goes to noise.
     """
-    if not image_enabled():
-        return Check("discrimination", True, "skipped, the image layer is off")
+    if skipped := _no_embedding_backend():
+        return Check("discrimination", True, skipped)
     try:
         vectors = get_embedding_provider().embed_images([_black(), _white()])
     except EmbeddingError as exc:
@@ -182,8 +199,8 @@ def _cosine(left: list[float], right: list[float]) -> float:
 
 def _worker_check(timeout: int) -> Check:
     """The worker does the backfill; its network is not the web tier's (notes §Remote GPU, obligation 3)."""
-    if not image_enabled():
-        return Check("worker", True, "skipped, the image layer is off")
+    if skipped := _no_embedding_backend():
+        return Check("worker", True, skipped)
     try:
         answer = probe_embedding.apply_async().get(timeout=timeout)
     except Exception as exc:  # a dead broker, an idle queue and a dead backend all land here

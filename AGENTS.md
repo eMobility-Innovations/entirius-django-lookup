@@ -41,7 +41,7 @@ src/django_lookup/
 ├── services/      fingerprint_service (build/upsert/refresh)  backfill_service  query_parser
 │                  blocking (candidates)  scoring (score_pair, decide)  lookup_service (search, check)
 │                  dedup_log (human verdicts)  image_prep (pure)  image_service (fetch/embed/write)
-│                  eval_service (calibration)  vision_service (re-check top candidates)
+│                  eval_service (calibration)  vision_service (judge the mode's top_k candidates)
 ├── embedding/     base.py  hosted.py (batching, validation)  http_provider  voyage_provider
 │                  null_provider  transport.py (SSRF + backoff)  factory.py (settings → provider)
 ├── vision/        base.py  parsing.py  chat_provider (/chat/completions)  factory.py — verifier, docs/vision.md
@@ -65,7 +65,7 @@ Flow: provider `iter_items()` → `build_fingerprint` → `Fingerprint` → `blo
 | How the image pipeline works | the docstrings: `services/image_prep.py`, `services/image_service.py`, `tasks.py` |
 | Is the image layer healthy | `manage.py lookup_doctor` — the exit code is the answer |
 | Calibration numbers and how the legs are isolated | `manage.py lookup_eval`; `services/eval_service.py` docstring |
-| The optional vision verifier (settings, decision rules, degradation) | `docs/vision.md`; `vision/base.py` is the contract |
+| The image modes (embedding + vision, embedding only, vision only) and the vision verifier | `docs/vision.md`; `vision/base.py` is the contract; `tests/test_modes.py` pins each mode |
 | Running, replacing or extending the embedding backend | `docs/embedding.md`; `embedding/base.py` is the contract |
 | Freshness, tasks, degradation, tuning | `docs/operations.md` |
 | Which test file covers what; test database, fixtures, the harness run | `docs/testing.md` |
