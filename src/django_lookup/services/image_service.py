@@ -42,6 +42,7 @@ class QueryImage:
     model_id: str
     vector: list[float] | None = None
     degraded: bool = False
+    data: bytes = b""  # the prepared JPEG, kept for the vision verifier (services/vision_service.py)
 
 
 @dataclass(frozen=True)
@@ -56,8 +57,26 @@ def prepare_query(data: bytes) -> QueryImage:
     """Hash locally, embed over HTTP. Raises `ValueError` when the bytes are not a usable image."""
     image = image_prep.load_and_crop(data)
     phash = image_prep.perceptual_hash(image)
-    vector = _embed([image_prep.encode(image)])[0]
-    return QueryImage(phash=phash, model_id=current_model_id(), vector=vector, degraded=vector is None)
+    encoded = image_prep.encode(image)
+    vector = _embed([encoded])[0]
+    return QueryImage(phash=phash, model_id=current_model_id(), vector=vector, degraded=vector is None, data=encoded)
+
+
+def catalog_image_source(row: Fingerprint) -> str:
+    """Where a fingerprinted item's picture lives ("" when it has none). Touches the provider/DB."""
+    return _image_source(row)
+
+
+def prepared_image(source: str) -> bytes | None:
+    """Load and pre-crop a catalog picture exactly like the embedding path; None when unusable.
+
+    No DB access, so the vision verifier may call it from worker threads.
+    """
+    try:
+        return image_prep.encode(image_prep.load_and_crop(_load(source)))
+    except (OSError, ValueError) as exc:
+        logger.warning("lookup: catalog image %s unusable (%s)", source, exc)
+        return None
 
 
 def fetch_remote(url: str, *, allowed_hosts: Iterable[str] = ()) -> bytes:

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Optional vision verifier: `LOOKUP_VISION` (off by default) points at an OpenAI-compatible
+  `/chat/completions` model that re-checks the top `/check/` candidates (picture + name). A confident
+  `same` lifts `review` to `match` (never past a brand/variant conflict; past the image-only cap only
+  with `lift_image_only`), a confident `different` vetoes `match` to `review`. Every verdict is a
+  zero-score `vision_verdict` reason; failures add `vision_unavailable` / `vision_unparsed` and a
+  response warning. `lookup_doctor` probes it. Separate from `LOOKUP_EMBEDDING`; both can run. See `docs/vision.md`.
+
 ## 0.4.2 — 2026-11-29
 
 - URL guard refuses every non-public address: an address counts as internal unless the `ipaddress` stdlib marks it

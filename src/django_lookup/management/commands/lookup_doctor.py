@@ -23,6 +23,8 @@ from django_lookup.models import Fingerprint
 from django_lookup.services import image_prep
 from django_lookup.settings import image_enabled
 from django_lookup.tasks import probe_embedding
+from django_lookup.vision.base import DIFFERENT, SAME, Listing, VisionError
+from django_lookup.vision.factory import get_vision_provider
 
 HNSW_INDEX = "lookup_fp_image_vec_hnsw_idx"
 # Black vs white through a vision tower lands far below this; a text route fed two data URLs
@@ -47,7 +49,14 @@ class Command(BaseCommand):
         parser.add_argument("--worker-timeout", type=int, default=DEFAULT_WORKER_TIMEOUT_S)
 
     def handle(self, *args, **options) -> None:
-        checks = [_settings_check(), _column_check(), _index_check(), _provider_check(), _discrimination_check()]
+        checks = [
+            _settings_check(),
+            _column_check(),
+            _index_check(),
+            _provider_check(),
+            _discrimination_check(),
+            _vision_check(),
+        ]
         if not options["skip_worker"]:
             checks.append(_worker_check(options["worker_timeout"]))
         for check in checks:
@@ -131,6 +140,30 @@ def _discrimination_check() -> Check:
             "reading the pictures (is the URL a text route rather than an image one?)",
         )
     return Check("discrimination", True, f"unlike images embed apart (cosine {similarity:.4f})")
+
+
+def _vision_check() -> Check:
+    """The vision verifier must tell one picture from two unlike ones, like the embedding probe.
+
+    Same image twice -> `same`; a black and a white square -> `different`. A model that cannot see
+    (a text-only route, images dropped by the gateway) fails here instead of voting at random.
+    """
+    provider = get_vision_provider()
+    if provider is None:
+        return Check("vision", True, "skipped, LOOKUP_VISION is off")
+    black, white = Listing("square", _black()), Listing("square", _white())
+    try:
+        alike, unlike = provider.compare(black, black), provider.compare(black, white)
+    except VisionError as exc:
+        return Check("vision", False, f"could not compare the probe pair: {exc}")
+    if alike.verdict != SAME or unlike.verdict != DIFFERENT:
+        return Check(
+            "vision",
+            False,
+            f"probe answered {alike.verdict!r} for one picture and {unlike.verdict!r} for black vs white "
+            "(expected 'same' / 'different') — is the model reading the images?",
+        )
+    return Check("vision", True, f"{provider.model_id} tells the probe pictures apart")
 
 
 def _black() -> bytes:

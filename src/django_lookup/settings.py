@@ -11,6 +11,7 @@ Only EMBEDDING_DIM (constants.py) is frozen at import: it shapes the halfvec col
 from django.conf import settings
 
 DEFAULT_EMBEDDING: dict = {"provider": "none"}
+DEFAULT_VISION: dict = {"provider": "none"}
 DEFAULT_THRESHOLDS: dict[str, int] = {"match": 75, "review": 45}
 DEFAULT_EMBED_CONCURRENCY = 2  # the embedding box is shared hardware (notes §Remote GPU)
 DEFAULT_HNSW_EF_SEARCH = 60  # pgvector recall knob (research r01 §4)
@@ -26,6 +27,11 @@ def get_providers() -> dict[str, str]:
 def get_embedding() -> dict:
     """Image embedding backend; {"provider": "none"} disables the image layer."""
     return getattr(settings, "LOOKUP_EMBEDDING", DEFAULT_EMBEDDING)
+
+
+def get_vision() -> dict:
+    """Vision (chat) model that re-checks the top candidates; {"provider": "none"} turns it off."""
+    return getattr(settings, "LOOKUP_VISION", DEFAULT_VISION)
 
 
 def image_enabled() -> bool:
