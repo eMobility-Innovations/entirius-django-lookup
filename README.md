@@ -66,6 +66,7 @@ The same search over HTTP is `POST /api/lookup/v2/admin/search/`.
 
 - Install (prerequisites, settings, bootstrap order, sizing): https://github.com/entirius/entirius-django-lookup/blob/develop/docs/install.md
 - Image embedding backend: https://github.com/entirius/entirius-django-lookup/blob/develop/docs/embedding.md
+- Image modes and the vision verifier (embedding + vision, embedding only, vision only): https://github.com/entirius/entirius-django-lookup/blob/develop/docs/vision.md
 - Admin API (`/search/` and `/check/`): https://github.com/entirius/entirius-django-lookup/blob/develop/docs/api.md
 - Operations (commands, Celery, degradation, tuning, calibration): https://github.com/entirius/entirius-django-lookup/blob/develop/docs/operations.md
 - Concept (why a weight, flag or threshold is what it is): https://github.com/entirius/entirius-django-lookup/blob/develop/docs/concept.md

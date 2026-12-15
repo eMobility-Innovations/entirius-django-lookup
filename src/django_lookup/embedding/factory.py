@@ -36,6 +36,11 @@ def get_embedding_provider() -> EmbeddingProvider:
     return _provider_class(config.provider)(config)
 
 
+def embedding_enabled() -> bool:
+    """False for `provider = "none"`: no vector is ever requested, not even a refused one."""
+    return embedding_config().provider != PROVIDER_NONE
+
+
 def current_model_id() -> str:
     """The `vec_model` stamp. Rows embedded by another model stay invisible to search, never deleted."""
     config = embedding_config()

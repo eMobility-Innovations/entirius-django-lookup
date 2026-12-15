@@ -20,7 +20,7 @@ from pathlib import Path
 
 from django_lookup.constants import MAX_REMOTE_IMAGE_BYTES, REMOTE_IMAGE_TIMEOUT_S
 from django_lookup.embedding.base import EmbeddingError
-from django_lookup.embedding.factory import current_model_id, get_embedding_provider
+from django_lookup.embedding.factory import current_model_id, embedding_enabled, get_embedding_provider
 from django_lookup.models import Fingerprint
 from django_lookup.providers.registry import get_provider
 from django_lookup.security import url_guard
@@ -36,12 +36,14 @@ _REMOTE_SCHEMES = ("http://", "https://")
 
 @dataclass(frozen=True)
 class QueryImage:
-    """The query picture reduced to evidence. `degraded` means the vector leg is missing right now."""
+    """The query picture reduced to evidence. `degraded` means the vector leg is missing right now —
+    never set when the embedding provider is `none`, where no vector leg exists by design."""
 
     phash: int
     model_id: str
     vector: list[float] | None = None
     degraded: bool = False
+    data: bytes = b""  # the prepared JPEG, kept for the vision verifier (services/vision_service.py)
 
 
 @dataclass(frozen=True)
@@ -53,11 +55,31 @@ class _Prepared:
 
 
 def prepare_query(data: bytes) -> QueryImage:
-    """Hash locally, embed over HTTP. Raises `ValueError` when the bytes are not a usable image."""
+    """Hash locally, embed over HTTP (unless the provider is `none`). Raises `ValueError` when the bytes
+    are not a usable image."""
     image = image_prep.load_and_crop(data)
     phash = image_prep.perceptual_hash(image)
-    vector = _embed([image_prep.encode(image)])[0]
-    return QueryImage(phash=phash, model_id=current_model_id(), vector=vector, degraded=vector is None)
+    encoded = image_prep.encode(image)
+    vector = _embed([encoded])[0]
+    degraded = vector is None and embedding_enabled()
+    return QueryImage(phash=phash, model_id=current_model_id(), vector=vector, degraded=degraded, data=encoded)
+
+
+def catalog_image_source(row: Fingerprint) -> str:
+    """Where a fingerprinted item's picture lives ("" when it has none). Touches the provider/DB."""
+    return _image_source(row)
+
+
+def prepared_image(source: str) -> bytes | None:
+    """Load and pre-crop a catalog picture exactly like the embedding path; None when unusable.
+
+    No DB access, so the vision verifier may call it from worker threads.
+    """
+    try:
+        return image_prep.encode(image_prep.load_and_crop(_load(source)))
+    except (OSError, ValueError) as exc:
+        logger.warning("lookup: catalog image %s unusable (%s)", source, exc)
+        return None
 
 
 def fetch_remote(url: str, *, allowed_hosts: Iterable[str] = ()) -> bytes:
@@ -121,7 +143,11 @@ def _apply(item: _Prepared, vector: list[float] | None, model_id: str) -> None:
 
 
 def _embed(images: list[bytes]) -> list[list[float] | None]:
-    """One vector per image, or a list of None — the caller degrades, it never propagates the failure."""
+    """One vector per image, or a list of None — the caller degrades, it never propagates the failure.
+
+    Provider `none` makes no call at all (the vision-only mode, docs/vision.md § Modes)."""
+    if not embedding_enabled():
+        return [None] * len(images)
     try:
         return [result.vector for result in get_embedding_provider().embed_images(images)]
     except EmbeddingError as exc:

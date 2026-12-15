@@ -33,6 +33,7 @@ class EmbeddingConfig:
     dim: int = 0
     api_key: str = ""
     timeout_s: float = 10.0
+    request_shape: str = "openai"  # `http` only: which documented body carries the images (docs/embedding.md)
 
 
 @dataclass(frozen=True)

@@ -13,7 +13,9 @@ similarity cannot see when a short query meets a long marketing title). Recall i
 `tests/test_blocking.py`; scoring never sees a row this function did not return.
 
 Every returned row carries `name_similarity` (the pg_trgm value) and, when the query has a vector,
-`image_distance` (the cosine distance) — the annotations levels L3 and L8 score on. Query and
+`image_distance` (the cosine distance) — the annotations levels L3 and L8 score on — plus `vector_rank`
+(its place in the embedding leg, None when that leg did not return it), which tells the vision verifier
+which candidates the embedding retrieved. Query and
 annotation must stay the same text and the same vector, so both live here.
 
 `name_similarity` is measured against the query name as given *and* with the candidate's own
@@ -56,17 +58,28 @@ def candidates(
 ) -> list[Fingerprint]:
     """Candidate pool for one query: exact hits first, then the fuzzy legs, deduplicated by row."""
     base = _annotated(scope, parsed.name_norm, image)
+    nearest = _near_vector(base, image)
     legs = (
         _exact(base, parsed, limit)
         + _near_hash(base, image)
         + _trigram(base, parsed.name_norm)
-        + _near_vector(base, image)
+        + nearest
         + _words(base, parsed)
     )
     pool: dict[int, Fingerprint] = {}
     for row in legs:
         pool.setdefault(row.pk, row)
-    return list(pool.values())[:limit]
+    rows = list(pool.values())[:limit]
+    _tag_vector_rank(rows, nearest)
+    return rows
+
+
+def _tag_vector_rank(rows: list[Fingerprint], nearest: list[Fingerprint]) -> None:
+    """`vector_rank`: the row's place in the embedding leg (0 = nearest), None when that leg did not
+    return it — whichever leg's instance the pool kept. The vision verifier reads it (docs/vision.md)."""
+    rank = {row.pk: index for index, row in enumerate(nearest)}
+    for row in rows:
+        row.vector_rank = rank.get(row.pk)
 
 
 def _without_candidate_brand(text: str):

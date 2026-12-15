@@ -43,3 +43,21 @@ class MatchKind(StrEnum):
     EXACT = "exact"
     SIMILAR = "similar"
     NONE = "none"
+
+
+class ImageMode(StrEnum):
+    """Which picture evidence a lookup uses — never set on its own, always derived from
+    `LOOKUP_IMAGE_ENABLED`, `LOOKUP_EMBEDDING` and `LOOKUP_VISION` (`settings.image_mode`, docs/vision.md § Modes).
+
+    `embedding+vision`: the embedding leg retrieves, the vision model judges exactly its top `top_k`.
+    `embedding`: the embedding leg retrieves and scores; no vision call.
+    `vision`: no embedding call; the vision model judges the top `top_k` of the text legs' pool.
+    `hash_only`: the image layer is on with neither model — the free pHash gate alone.
+    `off`: `LOOKUP_IMAGE_ENABLED` is False — query pictures are ignored.
+    """
+
+    EMBEDDING_VISION = "embedding+vision"
+    EMBEDDING = "embedding"
+    VISION = "vision"
+    HASH_ONLY = "hash_only"
+    OFF = "off"
