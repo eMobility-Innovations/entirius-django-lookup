@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 — 2026-12-15
 
 - Optional vision verifier: `LOOKUP_VISION` (off by default) points at an OpenAI-compatible
   `/chat/completions` model that re-checks the top `/check/` candidates (picture + name). A confident
