@@ -181,7 +181,7 @@ def test_a_private_embedding_host_needs_the_allowlist(posted):
         assert len(get_embedding_provider().embed_images([b"x"])) == 1
 
 
-def test_the_default_request_shape_is_unchanged(posted):
+def test_the_openai_shape_sends_only_model_and_input(posted):
     with override_settings(LOOKUP_EMBEDDING=HTTP_SETTINGS):
         get_embedding_provider().embed_images(IMAGES)
     assert set(posted[0]["json"]) == {"model", "input"}

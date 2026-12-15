@@ -8,6 +8,8 @@
 `LOOKUP_EMBEDDING` gives, and how the test suite injects a fake.
 """
 
+from dataclasses import replace
+
 from django.core.exceptions import ImproperlyConfigured
 from django.utils.module_loading import import_string
 
@@ -19,9 +21,16 @@ BUILTIN_PROVIDERS: dict[str, type[VisionProvider]] = {"chat": ChatVisionProvider
 
 
 def vision_config() -> VisionConfig:
+    """Unknown keys and out-of-range values are configuration errors: a typo here would silently change
+    decisions. `timeout_s` is capped at `budget_s`, so no call outlives the deadline of its request."""
     settings_value = dict(get_vision())
-    known = {field: settings_value[field] for field in VisionConfig.__dataclass_fields__ if field in settings_value}
-    return VisionConfig(**known)
+    if unknown := set(settings_value) - set(VisionConfig.__dataclass_fields__):
+        raise ImproperlyConfigured(f"unknown LOOKUP_VISION keys: {sorted(unknown)}")
+    try:
+        config = VisionConfig(**settings_value)
+    except (TypeError, ValueError) as exc:
+        raise ImproperlyConfigured(f"LOOKUP_VISION: {exc}") from exc
+    return replace(config, timeout_s=min(config.timeout_s, config.budget_s))
 
 
 def get_vision_provider() -> VisionProvider | None:

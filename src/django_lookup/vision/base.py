@@ -12,7 +12,7 @@ model judges (docs/vision.md § Modes). Like the embedding providers, an impleme
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
-PROVIDER_NONE = "none"
+from django_lookup.embedding.base import PROVIDER_NONE
 
 SAME = "same"
 DIFFERENT = "different"
@@ -37,11 +37,21 @@ class VisionConfig:
     model: str = ""
     api_key: str = ""
     timeout_s: float = 30.0
+    budget_s: float = 20.0
     concurrency: int = 2
     top_k: int = 3
     threshold: float = 0.8
+    lift_to_match: bool = False
     lift_image_only: bool = False
     extra_body: dict = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.top_k < 1 or self.concurrency < 1:
+            raise ValueError("top_k and concurrency must be at least 1")
+        if not 0 <= self.threshold <= 1:
+            raise ValueError("threshold must be between 0 and 1")
+        if self.timeout_s <= 0 or self.budget_s <= 0:
+            raise ValueError("timeout_s and budget_s must be above 0")
 
 
 @dataclass(frozen=True)

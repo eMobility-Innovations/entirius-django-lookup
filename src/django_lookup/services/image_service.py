@@ -15,8 +15,9 @@ hashes in place and the vector NULL, so the next run retries and the search keep
 
 import logging
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from django_lookup.constants import MAX_REMOTE_IMAGE_BYTES, REMOTE_IMAGE_TIMEOUT_S
 from django_lookup.embedding.base import EmbeddingError
@@ -43,7 +44,7 @@ class QueryImage:
     model_id: str
     vector: list[float] | None = None
     degraded: bool = False
-    data: bytes = b""  # the prepared JPEG, kept for the vision verifier (services/vision_service.py)
+    data: bytes = field(default=b"", repr=False, compare=False)  # prepared JPEG for the vision verifier
 
 
 @dataclass(frozen=True)
@@ -78,7 +79,7 @@ def prepared_image(source: str) -> bytes | None:
     try:
         return image_prep.encode(image_prep.load_and_crop(_load(source)))
     except (OSError, ValueError) as exc:
-        logger.warning("lookup: catalog image %s unusable (%s)", source, exc)
+        logger.warning("lookup: catalog image on %s unusable (%s)", urlsplit(source).hostname or "local", exc)
         return None
 
 

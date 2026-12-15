@@ -9,25 +9,34 @@ a recognisable verdict raises `VisionUnparsed`; the caller records that instead 
 """
 
 import json
-import re
+import math
 
 from django_lookup.vision.base import VERDICTS, Verdict, VisionUnparsed
 
-_OBJECT = re.compile(r"\{.*\}", re.DOTALL)
 _SNIPPET = 120
+_MAX_REASON_CHARS = 500
+_DECODER = json.JSONDecoder()
 
 
 def parse_verdict(text: str) -> Verdict:
-    match = _OBJECT.search(text or "")
-    if match is None:
-        raise VisionUnparsed(f"no JSON object in the reply: {_snippet(text)!r}")
-    try:
-        body = json.loads(match.group(0))
-    except ValueError as exc:
-        raise VisionUnparsed(f"reply is not valid JSON: {_snippet(text)!r}") from exc
-    if not isinstance(body, dict):
-        raise VisionUnparsed(f"reply is not a JSON object: {_snippet(text)!r}")
-    return Verdict(_verdict(body), _confidence(body), str(body.get("reason", ""))[:500])
+    body = _first_verdict_object(text or "")
+    if body is None:
+        raise VisionUnparsed(f"no verdict JSON object in the reply: {_snippet(text)!r}")
+    return Verdict(_verdict(body), _confidence(body), str(body.get("reason", ""))[:_MAX_REASON_CHARS])
+
+
+def _first_verdict_object(text: str) -> dict | None:
+    """The first JSON object with a `verdict` key, wherever it sits: prose or braces around it do not matter."""
+    start = text.find("{")
+    while start != -1:
+        try:
+            body, _ = _DECODER.raw_decode(text, start)
+        except ValueError:
+            body = None
+        if isinstance(body, dict) and "verdict" in body:
+            return body
+        start = text.find("{", start + 1)
+    return None
 
 
 def _verdict(body: dict) -> str:
@@ -38,10 +47,13 @@ def _verdict(body: dict) -> str:
 
 
 def _confidence(body: dict) -> float:
+    raw = body.get("confidence")
     try:
-        confidence = float(body.get("confidence"))
-    except (TypeError, ValueError) as exc:
-        raise VisionUnparsed(f"confidence is not a number: {body.get('confidence')!r}") from exc
+        confidence = float(raw)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise VisionUnparsed(f"confidence is not a number: {raw!r}") from exc
+    if isinstance(raw, bool) or not math.isfinite(confidence):
+        raise VisionUnparsed(f"confidence is not a finite number: {raw!r}")
     return min(max(confidence, 0.0), 1.0)
 
 
