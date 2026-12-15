@@ -165,9 +165,9 @@ def _vision_check() -> Check:
     Same image twice -> `same`; a black and a white square -> `different`. A model that cannot see
     (a text-only route, images dropped by the gateway) fails here instead of voting at random.
     """
+    if image_mode() not in (ImageMode.EMBEDDING_VISION, ImageMode.VISION):
+        return Check("vision", True, f"skipped, mode={image_mode()} makes no vision call")
     provider = get_vision_provider()
-    if provider is None:
-        return Check("vision", True, "skipped, LOOKUP_VISION is off")
     black, white = Listing("square", _black()), Listing("square", _white())
     try:
         alike, unlike = provider.compare(black, black), provider.compare(black, white)

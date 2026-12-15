@@ -20,6 +20,9 @@ class DecisionAuto(models.TextChoices):
     NO_MATCH = "no_match", "No match"
 
 
+DECISION_RANK = {DecisionAuto.MATCH: 2, DecisionAuto.REVIEW: 1, DecisionAuto.NO_MATCH: 0}
+
+
 class DecisionHuman(models.TextChoices):
     ACCEPTED = "accepted", "Accepted"
     REJECTED = "rejected", "Rejected"

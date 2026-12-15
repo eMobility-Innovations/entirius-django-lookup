@@ -10,10 +10,11 @@ Only EMBEDDING_DIM (constants.py) is frozen at import: it shapes the halfvec col
 
 from django.conf import settings
 
+from django_lookup.embedding.base import PROVIDER_NONE
 from django_lookup.enums import ImageMode
 
-DEFAULT_EMBEDDING: dict = {"provider": "none"}
-DEFAULT_VISION: dict = {"provider": "none"}
+DEFAULT_EMBEDDING: dict = {"provider": PROVIDER_NONE}
+DEFAULT_VISION: dict = {"provider": PROVIDER_NONE}
 DEFAULT_THRESHOLDS: dict[str, int] = {"match": 75, "review": 45}
 DEFAULT_EMBED_CONCURRENCY = 2  # the embedding box is shared hardware (notes §Remote GPU)
 DEFAULT_HNSW_EF_SEARCH = 60  # pgvector recall knob (research r01 §4)
@@ -44,8 +45,8 @@ def image_mode() -> ImageMode:
     """The mode the three settings above add up to — a reading, not a knob (docs/vision.md § Modes)."""
     if not image_enabled():
         return ImageMode.OFF
-    embedding = get_embedding().get("provider", "none") != "none"
-    vision = get_vision().get("provider", "none") != "none"
+    embedding = get_embedding().get("provider", PROVIDER_NONE) != PROVIDER_NONE
+    vision = get_vision().get("provider", PROVIDER_NONE) != PROVIDER_NONE
     if embedding:
         return ImageMode.EMBEDDING_VISION if vision else ImageMode.EMBEDDING
     return ImageMode.VISION if vision else ImageMode.HASH_ONLY

@@ -8,7 +8,9 @@
   brand/variant conflict; past the image-only cap only with `lift_image_only` as well); a confident
   `different` vetoes `match` to `review`. Every verdict is a zero-score `vision_verdict` reason; failures
   add `vision_unavailable` / `vision_unparsed` and a response warning. The whole step is bounded by
-  `budget_s` (default 20 s); a call still running then counts as unavailable. `lookup_doctor` probes it. Separate from `LOOKUP_EMBEDDING`; both can run. See `docs/vision.md`.
+  `budget_s` (default 20 s; `timeout_s` is capped at it); a call still running then counts as unavailable.
+  Calls share one pool per process (`concurrency`). Unknown or out-of-range `LOOKUP_VISION` keys are an
+  `ImproperlyConfigured` error. A NaN, boolean or rounded-up confidence never passes the threshold. `lookup_doctor` probes it. Separate from `LOOKUP_EMBEDDING`; both can run. See `docs/vision.md`.
 - Three image modes, read from `LOOKUP_EMBEDDING` + `LOOKUP_VISION` (`settings.image_mode()`, printed by
   `lookup_doctor`): `embedding+vision` — the vision model judges exactly the embedding leg's `top_k`
   nearest (`vector_rank` on every candidate); `embedding` — zero vision calls; `vision` — zero embedding

@@ -87,17 +87,25 @@ There is no vector leg by design, so no `image_layer_unavailable` warning is add
 | `provider` | `"none"` | `"chat"`, or a dotted path to a `VisionProvider` subclass; `"none"` = off, zero calls |
 | `url` | — | any OpenAI-compatible `/chat/completions` endpoint — vLLM, a gateway such as LiteLLM, or OpenAI |
 | `model`, `api_key` | — | sent as `model` and `Authorization: Bearer` |
-| `timeout_s` | `30.0` | per call; a timeout is not retried |
+| `timeout_s` | `30.0` | per call, capped at `budget_s`; a timeout is not retried |
 | `budget_s` | `20.0` | the whole vision step of one `/check/`; a call still running then counts as unavailable |
-| `concurrency` | `2` | model calls in flight per check |
+| `concurrency` | `2` | model calls in flight per process, across all requests (one shared pool) |
 | `top_k` | `3` | candidates judged per query (which ones: the mode table) |
 | `threshold` | `0.8` | confidence a verdict needs before it moves a decision |
 | `lift_to_match` | `False` | let `same` lift `review` to `match`; off, the model only sends candidates to a human |
 | `lift_image_only` | `False` | with `lift_to_match`, also lift image-only evidence from `review` to `match` |
 | `extra_body` | `{}` | merged into the request, e.g. `{"chat_template_kwargs": {"enable_thinking": False}}` |
 
+An unknown key or a value out of range (`top_k` or `concurrency` below 1, `threshold` outside 0..1, a
+zero `timeout_s` or `budget_s`) is an `ImproperlyConfigured` error, not a silent default: a typo here would
+change decisions.
+
 A private host must be listed in `LOOKUP_EMBED_ALLOWED_HOSTS` (the same SSRF guard and 429/503 backoff
-as the embedding client). Verify with `manage.py lookup_doctor`: its vision probe expects `same` for one
+as the embedding client); that list also lets catalog pictures be fetched from the host.
+
+Unlike the embedding layer, the verifier sends pictures out: the query picture and each judged catalog
+picture go to `url` as base64. Point it at a model inside your network when product photos must not
+leave it, and use `https` for anything else. Verify with `manage.py lookup_doctor`: its vision probe expects `same` for one
 picture shown twice and `different` for a black and a white square.
 
 ## What a verdict does
@@ -122,7 +130,9 @@ confirmed is not lost to `limit`. With it off the order is the score, as before.
 
 A timeout, a busy backend after three tries, an HTTP error or a reply that is not the verdict JSON
 leaves the decision as scoring made it, adds a `vision_unavailable` or `vision_unparsed` reason to the
-candidate, logs a warning and puts `vision_unavailable` in the response `warnings`. So does a call still
+candidate, logs a warning and puts `vision_unavailable` in the response `warnings`. The reason says only
+which kind of error it was (`observed.error`); the error text, which can name internal hosts or quote the
+model, goes to the log. The same holds for any exception a custom provider raises. So does a call still
 running when `budget_s` runs out: a slow model costs one `/check/` at most `budget_s`, not `top_k` timeouts. A candidate without
 a usable picture is skipped (no call, and no other candidate takes its place).
 

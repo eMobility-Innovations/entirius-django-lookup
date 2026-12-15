@@ -20,7 +20,7 @@ from types import ModuleType
 
 from django.contrib.auth.base_user import AbstractBaseUser
 
-from django_lookup.enums import DecisionAuto, DecisionSource, MatchKind
+from django_lookup.enums import DECISION_RANK, DecisionAuto, DecisionSource, MatchKind
 from django_lookup.models import DedupDecision, Fingerprint
 from django_lookup.providers.base import BasicData
 from django_lookup.providers.registry import get_provider
@@ -37,7 +37,6 @@ logger = logging.getLogger("process")
 WARNING_IMAGE_UNAVAILABLE = "image_layer_unavailable"
 WARNING_KIND_UNAVAILABLE = "kind_unavailable:{kind}"
 # Best decision wins when a check returns several candidates.
-_DECISION_RANK = {DecisionAuto.MATCH: 2, DecisionAuto.REVIEW: 1, DecisionAuto.NO_MATCH: 0}
 
 
 @dataclass(frozen=True)
@@ -284,7 +283,7 @@ def check(
     candidates = _candidates(scored)
     decision = max(
         (candidate.decision for candidate in candidates),
-        key=lambda value: _DECISION_RANK[value],
+        key=lambda value: DECISION_RANK[value],
         default=DecisionAuto.NO_MATCH,
     )
     if log:

@@ -95,12 +95,19 @@ def test_a_fenced_reply_with_chatter_still_parses():
         '{"verdict": "maybe", "confidence": 0.9}',
         "{not json}",
         '{"verdict": "same", "confidence": "high"}',
+        '{"verdict": "same", "confidence": NaN}',
+        '{"verdict": "same", "confidence": true}',
         "",
     ],
 )
 def test_junk_is_unparsed_never_guessed(text):
     with pytest.raises(VisionUnparsed):
         parse_verdict(text)
+
+
+def test_braces_in_the_prose_around_the_verdict_do_not_hide_it():
+    text = 'Format {verdict}: {"verdict": "different", "confidence": 0.9, "reason": "x"} (see {notes})'
+    assert parse_verdict(text) == Verdict("different", 0.9, "x")
 
 
 # --- the chat provider ---------------------------------------------------------------------------
@@ -135,9 +142,8 @@ def test_the_chat_provider_sends_both_pictures_as_data_urls_with_the_extra_body(
             sent.append((json, headers)) or _chat('{"verdict": "different", "confidence": 0.9, "reason": "other hub"}')
         ),
     )
-    verdict = _provider(extra_body={"chat_template_kwargs": {"enable_thinking": False}}).compare(
-        Listing("a", b"one"), Listing("b", b"two")
-    )
+    extra_body = {"chat_template_kwargs": {"enable_thinking": False}, "model": "other", "messages": []}
+    verdict = _provider(extra_body=extra_body).compare(Listing("a", b"one"), Listing("b", b"two"))
     body, headers = sent[0]
     images = [part["image_url"]["url"] for part in body["messages"][1]["content"] if part["type"] == "image_url"]
     assert verdict == Verdict("different", 0.9, "other hub")
@@ -166,6 +172,13 @@ def test_a_backend_that_stays_busy_is_a_vision_error(monkeypatch):
         _provider().compare(Listing("a", b"1"), Listing("b", b"2"))
 
 
+def test_content_in_parts_instead_of_text_is_unparsed(monkeypatch):
+    parts = _Response({"choices": [{"message": {"content": [{"type": "text", "text": "{}"}]}}]})
+    monkeypatch.setattr(transport.requests, "post", lambda *args, **kwargs: parts)
+    with pytest.raises(VisionUnparsed):
+        _provider().compare(Listing("a", b"1"), Listing("b", b"2"))
+
+
 def test_a_reply_without_choices_is_unparsed(monkeypatch):
     monkeypatch.setattr(transport.requests, "post", lambda *args, **kwargs: _Response({"data": []}))
     with pytest.raises(VisionUnparsed):
@@ -175,6 +188,17 @@ def test_a_reply_without_choices_is_unparsed(monkeypatch):
 def test_an_unknown_provider_name_is_a_configuration_error():
     with override_settings(LOOKUP_VISION={"provider": "gpt"}), pytest.raises(ImproperlyConfigured):
         get_vision_provider()
+
+
+@pytest.mark.parametrize("setting", [{"treshold": 0.9}, {"threshold": 1.5}, {"top_k": 0}, {"budget_s": 0}])
+def test_a_misspelt_or_out_of_range_setting_is_a_configuration_error(setting):
+    with override_settings(LOOKUP_VISION={"provider": FAKE, **setting}), pytest.raises(ImproperlyConfigured):
+        get_vision_provider()
+
+
+def test_no_call_may_outlive_the_budget():
+    with override_settings(LOOKUP_VISION={"provider": FAKE, "timeout_s": 30, "budget_s": 5}):
+        assert get_vision_provider().config.timeout_s == 5
 
 
 # --- how a verdict moves the decision ------------------------------------------------------------
@@ -191,7 +215,7 @@ def test_same_above_the_threshold_keeps_review_by_default_and_says_why():
     scored, warnings = vision_service.verify(QUERY, IMAGE, _scored(DecisionAuto.REVIEW))
     reason = scored[0][1].reasons[-1]
     assert _decisions(scored) == [DecisionAuto.REVIEW] and warnings == []
-    assert reason.code == "vision_verdict" and reason.score == 0
+    assert reason.code == vision_service.REASON_VISION_VERDICT and reason.score == 0
     assert reason.observed == {
         "model": "vision-model",
         "verdict": "same",
@@ -212,11 +236,16 @@ def test_different_above_the_threshold_vetoes_a_match():
     assert _decisions(scored) == [DecisionAuto.REVIEW]
 
 
-@pytest.mark.parametrize("answer", [Verdict("unsure", 0.99, "blurry"), Verdict("same", 0.5, "maybe")])
+@pytest.mark.parametrize(
+    "answer", [Verdict("unsure", 0.99, "blurry"), Verdict("same", 0.5, "maybe"), Verdict("same", 0.799, "edge")]
+)
 def test_unsure_or_low_confidence_records_the_verdict_and_changes_nothing(answer):
     FakeVision.ANSWER = answer
     scored, _ = vision_service.verify(QUERY, IMAGE, _scored(DecisionAuto.REVIEW))
-    assert _decisions(scored) == [DecisionAuto.REVIEW] and scored[0][1].reasons[-1].code == "vision_verdict"
+    assert (
+        _decisions(scored) == [DecisionAuto.REVIEW]
+        and scored[0][1].reasons[-1].code == vision_service.REASON_VISION_VERDICT
+    )
 
 
 def test_a_brand_conflict_is_never_lifted():
@@ -241,13 +270,18 @@ def test_image_only_evidence_stays_at_review_unless_the_setting_allows_lifting_i
 
 @pytest.mark.parametrize(
     ("failure", "code"),
-    [(VisionError("timed out"), "vision_unavailable"), (VisionUnparsed("no JSON"), "vision_unparsed")],
+    [
+        (VisionError("timed out"), vision_service.REASON_VISION_UNAVAILABLE),
+        (VisionUnparsed("no JSON"), vision_service.REASON_VISION_UNPARSED),
+        (RuntimeError("a third-party provider broke"), vision_service.REASON_VISION_UNAVAILABLE),
+    ],
 )
 def test_a_failing_model_leaves_the_decision_but_says_so(failure, code, caplog):
     FakeVision.ANSWER = failure
     scored, warnings = vision_service.verify(QUERY, IMAGE, _scored(DecisionAuto.REVIEW))
     assert _decisions(scored) == [DecisionAuto.REVIEW] and scored[0][1].reasons[-1].code == code
     assert warnings == [vision_service.WARNING_VISION_UNAVAILABLE] and "vision check" in caplog.text
+    assert str(failure) not in scored[0][1].reasons[-1].label  # the error text stays in the log
 
 
 def test_a_candidate_without_a_picture_is_skipped_not_replaced(monkeypatch):
@@ -281,7 +315,7 @@ def test_embedding_plus_vision_judges_exactly_the_embedding_top_k():
     ranks = [None, None, 3, 0, 4, 1, 2]
     scored, _ = vision_service.verify(QUERY, IMAGE, _scored(*[DecisionAuto.REVIEW] * 7, ranks=ranks))
     assert _judged() == {"item 3", "item 5", "item 6"}  # vector_rank 0, 1, 2 — never the text hits
-    assert [pair.reasons[-1].code for _, pair in scored[:3]] == ["vision_verdict"] * 3
+    assert [pair.reasons[-1].code for _, pair in scored[:3]] == [vision_service.REASON_VISION_VERDICT] * 3
 
 
 def test_embedding_plus_vision_without_embedding_neighbours_makes_no_call():
@@ -350,7 +384,7 @@ def test_a_model_slower_than_the_budget_costs_the_budget_not_the_timeout(monkeyp
     release.set()
     assert time.monotonic() - started < 2
     assert _decisions(scored) == [DecisionAuto.REVIEW, DecisionAuto.NO_MATCH]
-    assert {pair.reasons[-1].code for _, pair in scored} == {"vision_unavailable"}
+    assert {pair.reasons[-1].code for _, pair in scored} == {vision_service.REASON_VISION_UNAVAILABLE}
     assert warnings == [vision_service.WARNING_VISION_UNAVAILABLE] and "budget_s=0.1s" in caplog.text
 
 
@@ -371,6 +405,12 @@ def test_the_doctor_passes_a_model_that_reads_the_pictures(monkeypatch):
         FakeVision, "compare", lambda self, a, b: Verdict("same" if a.image == b.image else "different", 1, "")
     )
     assert lookup_doctor._vision_check().ok is True
+
+
+def test_the_doctor_skips_the_vision_probe_when_the_image_layer_is_off():
+    with override_settings(LOOKUP_IMAGE_ENABLED=False):
+        check = lookup_doctor._vision_check()
+    assert check.ok and "skipped" in check.detail and FakeVision.CALLS == []
 
 
 def test_the_doctor_in_vision_mode_skips_every_embedding_probe(monkeypatch):

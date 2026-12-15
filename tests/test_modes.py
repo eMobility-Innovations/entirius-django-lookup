@@ -21,10 +21,10 @@ from django_lookup.enums import FingerprintKind
 from django_lookup.models import Fingerprint
 from django_lookup.providers.base import ProviderItem
 from django_lookup.schemas.requests.lookup import LookupQuery
-from django_lookup.services import image_service, lookup_service
+from django_lookup.services import image_service, lookup_service, vision_service
 from django_lookup.services.fingerprint_service import build_fingerprint, upsert_fingerprints
 from django_lookup.services.image_prep import encode, load_and_crop
-from django_lookup.vision.base import Listing, Verdict, VisionProvider
+from django_lookup.vision.base import Listing, Verdict, VisionError, VisionProvider
 from tests import fake_embedding, images, vectors
 
 pytestmark = pytest.mark.django_db
@@ -92,7 +92,7 @@ def test_embedding_plus_vision_judges_exactly_the_embedding_top_k(catalog):
     assert sorted(FakeVision.SEEN) == sorted(_names(["IMG-1", "IMG-2", "IMG-3"]))  # never a text twin, never IMG-4
     # Judged before the limit cut and ranked by what the model confirmed: all three survive limit=3.
     assert {candidate.ref for candidate in result.candidates} == {"IMG-1", "IMG-2", "IMG-3"}
-    assert all(candidate.reasons[-1].code == "vision_verdict" for candidate in result.candidates)
+    assert all(candidate.reasons[-1].code == vision_service.REASON_VISION_VERDICT for candidate in result.candidates)
 
 
 def test_embedding_only_makes_zero_vision_calls(catalog):
@@ -110,3 +110,19 @@ def test_vision_only_makes_zero_embedding_calls_and_judges_the_text_legs(catalog
     assert len(FakeVision.SEEN) == 3 and set(FakeVision.SEEN) <= _names(list(TEXT_TWINS))
     assert not {candidate.ref for candidate in result.candidates} & set(PICTURE_TWINS)  # no vector leg at all
     assert lookup_service.WARNING_IMAGE_UNAVAILABLE not in result.warnings  # no vector leg by design, not degraded
+
+
+def test_search_never_asks_the_vision_model(catalog):
+    with override_settings(LOOKUP_VISION=VISION):
+        lookup_service.search(LookupQuery(name=QUERY_NAME, scope=SCOPE), image_data=PHOTO)
+    assert FakeVision.SEEN == []
+
+
+def test_a_failing_vision_model_is_reported_in_the_check_warnings(catalog, monkeypatch):
+    def down(self, query, candidate):
+        raise VisionError("vision request failed")
+
+    monkeypatch.setattr(FakeVision, "compare", down)
+    with override_settings(LOOKUP_VISION=VISION):
+        result = _check()
+    assert vision_service.WARNING_VISION_UNAVAILABLE in result.warnings
