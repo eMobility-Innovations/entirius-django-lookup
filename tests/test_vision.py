@@ -5,6 +5,9 @@
 """Vision verifier: reply parsing, the chat provider's wire shape and backoff, and how a verdict moves
 a decision (lift, veto, no-op, conflicts, image-only cap, degradation, off = zero calls)."""
 
+import threading
+import time
+
 import pytest
 from django.core.exceptions import ImproperlyConfigured
 from django.test import override_settings
@@ -184,10 +187,10 @@ def test_off_makes_zero_calls_and_changes_nothing():
     assert FakeVision.CALLS == []
 
 
-def test_same_above_the_threshold_lifts_review_to_match_and_says_why():
+def test_same_above_the_threshold_keeps_review_by_default_and_says_why():
     scored, warnings = vision_service.verify(QUERY, IMAGE, _scored(DecisionAuto.REVIEW))
     reason = scored[0][1].reasons[-1]
-    assert _decisions(scored) == [DecisionAuto.MATCH] and warnings == []
+    assert _decisions(scored) == [DecisionAuto.REVIEW] and warnings == []
     assert reason.code == "vision_verdict" and reason.score == 0
     assert reason.observed == {
         "model": "vision-model",
@@ -195,6 +198,12 @@ def test_same_above_the_threshold_lifts_review_to_match_and_says_why():
         "confidence": "0.95",
         "reason": "same tread and hub",
     }
+
+
+def test_same_lifts_review_to_match_only_with_lift_to_match():
+    with override_settings(LOOKUP_VISION={"provider": FAKE, "lift_to_match": True}):
+        scored, _ = vision_service.verify(QUERY, IMAGE, _scored(DecisionAuto.REVIEW))
+    assert _decisions(scored) == [DecisionAuto.MATCH]
 
 
 def test_different_above_the_threshold_vetoes_a_match():
@@ -220,7 +229,11 @@ def test_a_brand_conflict_is_never_lifted():
 def test_image_only_evidence_stays_at_review_unless_the_setting_allows_lifting_it():
     flags = frozenset({FLAG_IMAGE_ONLY})
     assert _decisions(vision_service.verify(QUERY, IMAGE, _scored(DecisionAuto.REVIEW, flags=flags))[0]) == ["review"]
-    with override_settings(LOOKUP_VISION={"provider": FAKE, "lift_image_only": True}):
+    with override_settings(LOOKUP_VISION={"provider": FAKE, "lift_to_match": True}):
+        assert _decisions(vision_service.verify(QUERY, IMAGE, _scored(DecisionAuto.REVIEW, flags=flags))[0]) == [
+            "review"
+        ]
+    with override_settings(LOOKUP_VISION={"provider": FAKE, "lift_to_match": True, "lift_image_only": True}):
         assert _decisions(vision_service.verify(QUERY, IMAGE, _scored(DecisionAuto.REVIEW, flags=flags))[0]) == [
             "match"
         ]
@@ -322,8 +335,23 @@ def test_a_confirmed_candidate_moves_ahead_within_its_decision(monkeypatch):
         FakeVision, "compare", lambda self, query, candidate: answers.get(candidate.name, Verdict("same", 0.9, "x"))
     )
     scored, _ = vision_service.verify(QUERY, IMAGE, _scored(*[DecisionAuto.REVIEW] * 3))
-    # item 2 lifted to match leads; then unsure item 1; the vetoed-but-already-review item 0 last.
+    # item 2 (confirmed same) leads; then unsure item 1; item 0 (confirmed different) last.
     assert [row.ref for row, _ in scored] == ["2", "1", "0"]
+
+
+def test_a_model_slower_than_the_budget_costs_the_budget_not_the_timeout(monkeypatch, caplog):
+    release = threading.Event()
+    monkeypatch.setattr(
+        FakeVision, "compare", lambda self, query, candidate: release.wait(5) and Verdict("same", 1, "")
+    )
+    started = time.monotonic()
+    with override_settings(LOOKUP_VISION={"provider": FAKE, "budget_s": 0.1}):
+        scored, warnings = vision_service.verify(QUERY, IMAGE, _scored(DecisionAuto.REVIEW, DecisionAuto.NO_MATCH))
+    release.set()
+    assert time.monotonic() - started < 2
+    assert _decisions(scored) == [DecisionAuto.REVIEW, DecisionAuto.NO_MATCH]
+    assert {pair.reasons[-1].code for _, pair in scored} == {"vision_unavailable"}
+    assert warnings == [vision_service.WARNING_VISION_UNAVAILABLE] and "budget_s=0.1s" in caplog.text
 
 
 def test_no_query_picture_means_no_call():

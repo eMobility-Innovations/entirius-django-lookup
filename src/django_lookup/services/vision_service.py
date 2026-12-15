@@ -11,19 +11,21 @@ Which candidates is the mode's business (`settings.image_mode`), never more than
   (identifiers, trigram, word similarity) and the free pHash gate built.
 
 It never retrieves and never changes the score; it can only move a decision:
-- `same` at or above the threshold lifts `no_match` to `review` and `review` to `match` — never past a
-  brand or variant conflict, and past the image-only cap only when `lift_image_only` is on;
+- `same` at or above the threshold lifts `no_match` to `review`, and `review` to `match` only when
+  `lift_to_match` is on — never past a brand or variant conflict, and past the image-only cap only when
+  `lift_image_only` is on as well;
 - `different` at or above the threshold vetoes `match` down to `review`;
 - anything else (`unsure`, low confidence) leaves the decision alone.
 The list comes back ordered by decision, then confirmed-`same` / unjudged / confirmed-`different`, then
 the previous (score) order — so a candidate the model confirmed survives the caller's `limit` cut. Every outcome is a zero-score `Reason`, so a reviewer
 sees what the model said and why. A model that is down, slow or unparseable leaves the decision alone
 too, with a `vision_unavailable` / `vision_unparsed` reason, a logged warning and a response warning —
-never silently.
+never silently. The whole step has one deadline, `budget_s`: a call still running then counts as
+unavailable, so a slow model costs a `/check/` at most that long.
 """
 
 import logging
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import replace
 
 from django_lookup.enums import DecisionAuto, ImageMode
@@ -62,8 +64,7 @@ def verify(parsed: ParsedQuery, image: QueryImage | None, scored: list[_Scored])
     picked = picked_for_mode(scored, config.top_k)
     sources = {index: image_service.catalog_image_source(scored[index][0]) for index in picked}
     picked = [index for index in picked if sources[index]]  # no picture, no signal: skip the call
-    with ThreadPoolExecutor(max_workers=max(1, config.concurrency)) as pool:
-        reasons = list(pool.map(lambda index: _judge(provider, query, scored[index][0], sources[index]), picked))
+    reasons = _judge_all(provider, query, [(scored[index][0], sources[index]) for index in picked])
     result = list(scored)
     for index, reason in zip(picked, reasons, strict=True):
         if reason is not None:
@@ -72,6 +73,23 @@ def verify(parsed: ParsedQuery, image: QueryImage | None, scored: list[_Scored])
     result.sort(key=lambda pair: _judged_rank(pair[1], config), reverse=True)  # stable: score order within
     degraded = any(reason is not None and reason.code != "vision_verdict" for reason in reasons)
     return result, [WARNING_VISION_UNAVAILABLE] if degraded else []
+
+
+def _judge_all(provider: VisionProvider, query: Listing, jobs: list[tuple[Fingerprint, str]]) -> list[Reason | None]:
+    """One reason per job, in job order, within `budget_s`. A call still running at the deadline is left to
+    finish on its own (its HTTP timeout ends it) and counts as unavailable."""
+    pool = ThreadPoolExecutor(max_workers=max(1, provider.config.concurrency))
+    futures = [pool.submit(_judge, provider, query, row, source) for row, source in jobs]
+    done, _ = wait(futures, timeout=provider.config.budget_s)
+    pool.shutdown(wait=False, cancel_futures=True)
+    return [_outcome(future, done, provider, row) for future, (row, _) in zip(futures, jobs, strict=True)]
+
+
+def _outcome(future: Future, done: set[Future], provider: VisionProvider, row: Fingerprint) -> Reason | None:
+    if future in done:
+        return future.result()
+    late = TimeoutError(f"no answer within budget_s={provider.config.budget_s:g}s")
+    return _failure("vision_unavailable", "Vision model unavailable", provider, row, late)
 
 
 def _judged_rank(pair: PairScore, config: VisionConfig) -> tuple[int, int]:
@@ -141,10 +159,13 @@ def _decision(pair: PairScore, reason: Reason, config: VisionConfig) -> str:
 
 
 def _lifted(pair: PairScore, config: VisionConfig) -> str:
-    """One step up: `no_match` -> `review` (a human looks), `review` -> `match` unless image-only evidence
-    is all the score had and `lift_image_only` is off."""
+    """One step up: `no_match` -> `review` (a human looks); `review` -> `match` only with `lift_to_match`,
+    and for image-only evidence only with `lift_image_only` too. A model's own confidence is not
+    calibrated, so by default it sends a candidate to a human, never past one."""
     if pair.decision == DecisionAuto.NO_MATCH:
         return DecisionAuto.REVIEW
-    if pair.decision == DecisionAuto.REVIEW and (FLAG_IMAGE_ONLY not in pair.flags or config.lift_image_only):
-        return DecisionAuto.MATCH
-    return pair.decision
+    if pair.decision != DecisionAuto.REVIEW or not config.lift_to_match:
+        return pair.decision
+    if FLAG_IMAGE_ONLY in pair.flags and not config.lift_image_only:
+        return pair.decision
+    return DecisionAuto.MATCH

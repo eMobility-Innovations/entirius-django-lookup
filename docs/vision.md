@@ -88,10 +88,12 @@ There is no vector leg by design, so no `image_layer_unavailable` warning is add
 | `url` | — | any OpenAI-compatible `/chat/completions` endpoint — vLLM, a gateway such as LiteLLM, or OpenAI |
 | `model`, `api_key` | — | sent as `model` and `Authorization: Bearer` |
 | `timeout_s` | `30.0` | per call; a timeout is not retried |
+| `budget_s` | `20.0` | the whole vision step of one `/check/`; a call still running then counts as unavailable |
 | `concurrency` | `2` | model calls in flight per check |
 | `top_k` | `3` | candidates judged per query (which ones: the mode table) |
 | `threshold` | `0.8` | confidence a verdict needs before it moves a decision |
-| `lift_image_only` | `False` | let `same` lift image-only evidence from `review` to `match` |
+| `lift_to_match` | `False` | let `same` lift `review` to `match`; off, the model only sends candidates to a human |
+| `lift_image_only` | `False` | with `lift_to_match`, also lift image-only evidence from `review` to `match` |
 | `extra_body` | `{}` | merged into the request, e.g. `{"chat_template_kwargs": {"enable_thinking": False}}` |
 
 A private host must be listed in `LOOKUP_EMBED_ALLOWED_HOSTS` (the same SSRF guard and 429/503 backoff
@@ -105,7 +107,7 @@ The model answers `{"verdict": "same" | "different" | "unsure", "confidence": 0.
 | Verdict (confidence ≥ `threshold`) | Effect |
 |---|---|
 | `same` on a `no_match` candidate | lifted to `review` — a human looks; never straight to `match` |
-| `same` on a `review` candidate | lifted to `match` — past the image-only cap only with `lift_image_only` |
+| `same` on a `review` candidate | no change; lifted to `match` only with `lift_to_match` (image-only evidence also needs `lift_image_only`) |
 | `same` on a candidate with a brand or variant conflict | no change |
 | `different` on a `match` candidate | vetoed down to `review` |
 | `unsure`, or below `threshold` | no change |
@@ -120,7 +122,8 @@ confirmed is not lost to `limit`. With it off the order is the score, as before.
 
 A timeout, a busy backend after three tries, an HTTP error or a reply that is not the verdict JSON
 leaves the decision as scoring made it, adds a `vision_unavailable` or `vision_unparsed` reason to the
-candidate, logs a warning and puts `vision_unavailable` in the response `warnings`. A candidate without
+candidate, logs a warning and puts `vision_unavailable` in the response `warnings`. So does a call still
+running when `budget_s` runs out: a slow model costs one `/check/` at most `budget_s`, not `top_k` timeouts. A candidate without
 a usable picture is skipped (no call, and no other candidate takes its place).
 
 ## Bringing your own provider

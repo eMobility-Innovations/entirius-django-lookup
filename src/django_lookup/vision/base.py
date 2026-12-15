@@ -37,9 +37,11 @@ class VisionConfig:
     model: str = ""
     api_key: str = ""
     timeout_s: float = 30.0
+    budget_s: float = 20.0
     concurrency: int = 2
     top_k: int = 3
     threshold: float = 0.8
+    lift_to_match: bool = False
     lift_image_only: bool = False
     extra_body: dict = field(default_factory=dict)
 

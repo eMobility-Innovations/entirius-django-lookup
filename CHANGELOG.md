@@ -4,16 +4,19 @@
 
 - Optional vision verifier: `LOOKUP_VISION` (off by default) points at an OpenAI-compatible
   `/chat/completions` model that re-checks the top `/check/` candidates (picture + name). A confident
-  `same` lifts `review` to `match` (never past a brand/variant conflict; past the image-only cap only
-  with `lift_image_only`), a confident `different` vetoes `match` to `review`. Every verdict is a
-  zero-score `vision_verdict` reason; failures add `vision_unavailable` / `vision_unparsed` and a
-  response warning. `lookup_doctor` probes it. Separate from `LOOKUP_EMBEDDING`; both can run. See `docs/vision.md`.
+  `same` lifts `no_match` to `review`, and `review` to `match` only with `lift_to_match` (never past a
+  brand/variant conflict; past the image-only cap only with `lift_image_only` as well); a confident
+  `different` vetoes `match` to `review`. Every verdict is a zero-score `vision_verdict` reason; failures
+  add `vision_unavailable` / `vision_unparsed` and a response warning. The whole step is bounded by
+  `budget_s` (default 20 s); a call still running then counts as unavailable. `lookup_doctor` probes it. Separate from `LOOKUP_EMBEDDING`; both can run. See `docs/vision.md`.
 - Three image modes, read from `LOOKUP_EMBEDDING` + `LOOKUP_VISION` (`settings.image_mode()`, printed by
   `lookup_doctor`): `embedding+vision` — the vision model judges exactly the embedding leg's `top_k`
   nearest (`vector_rank` on every candidate); `embedding` — zero vision calls; `vision` — zero embedding
   calls, the model judges the `top_k` best-scored candidates of the identifier/text/pHash pool. A
-  confident `same` also lifts `no_match` to `review`; with the verifier on, `/check/` judges before the
+  confident `same` lifts `no_match` to `review`; with the verifier on, `/check/` judges before the
   `limit` cut and ranks by decision, then verdict, then score. `docs/vision.md` § Modes.
+- Transport errors of the embedding and vision clients no longer name the embedding backend
+  (`backend answered HTTP 503`, `request failed: …`); the vision client prefixes them with `vision`.
 - Embedding provider `none` no longer calls the provider at all: no `image_layer_unavailable` warning and
   no per-batch log line when vectors are off by design. `lookup_doctor` skips the embedding probes in
   mode `vision`.

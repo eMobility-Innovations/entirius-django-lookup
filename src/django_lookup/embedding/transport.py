@@ -42,27 +42,27 @@ def post_json(url: str, payload: dict, api_key: str, timeout: float) -> dict[str
         if response.status_code not in _RETRY_STATUS:
             return _decoded(response)
         time.sleep(_BACKOFF_S * 2**attempt)
-    raise EmbeddingError(f"embedding backend still busy after {_MAX_TRIES} attempts")
+    raise EmbeddingError(f"backend still busy after {_MAX_TRIES} attempts")
 
 
 def _assert_reachable(url: str) -> None:
     try:
         assert_safe_url(url, allowed_hosts=embed_allowed_hosts())
     except ValueError as exc:
-        raise EmbeddingError(f"embedding URL rejected by the SSRF guard: {exc}") from exc
+        raise EmbeddingError(f"URL rejected by the SSRF guard: {exc}") from exc
 
 
 def _request(url: str, payload: dict, headers: dict[str, str], timeout: float) -> requests.Response:
     try:
         return requests.post(url, json=payload, headers=headers, timeout=timeout)
     except requests.RequestException as exc:
-        raise EmbeddingError(f"embedding request failed: {exc}") from exc
+        raise EmbeddingError(f"request failed: {exc}") from exc
 
 
 def _decoded(response: requests.Response) -> dict[str, Any]:
     if not response.ok:
-        raise EmbeddingError(f"embedding backend answered HTTP {response.status_code}")
+        raise EmbeddingError(f"backend answered HTTP {response.status_code}")
     try:
         return response.json()
     except ValueError as exc:
-        raise EmbeddingError(f"embedding backend answered with non-JSON: {exc}") from exc
+        raise EmbeddingError(f"backend answered with non-JSON: {exc}") from exc

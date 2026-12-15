@@ -29,7 +29,7 @@ class ChatVisionProvider(VisionProvider):
                 self.config.url, self.payload(query, candidate), self.config.api_key, self.config.timeout_s
             )
         except EmbeddingError as exc:
-            raise VisionError(str(exc).replace("embedding", "vision")) from exc
+            raise VisionError(f"vision {exc}") from exc
         return parse_verdict(self._content(body))
 
     def payload(self, query: Listing, candidate: Listing) -> dict:
@@ -41,7 +41,7 @@ class ChatVisionProvider(VisionProvider):
             {"type": "image_url", "image_url": {"url": transport.data_url(candidate.image)}},
         ]
         messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
-        return {"model": self.config.model, "messages": messages, "temperature": 0, **self.config.extra_body}
+        return {"temperature": 0, **self.config.extra_body, "model": self.config.model, "messages": messages}
 
     @staticmethod
     def _content(body: dict) -> str:
