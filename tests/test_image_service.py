@@ -9,12 +9,13 @@ from pathlib import Path
 import pytest
 from django.core.management import call_command
 from django.test import override_settings
+from pgvector import HalfVector
 
 from django_lookup.embedding.base import EmbeddingError
 from django_lookup.enums import FingerprintKind
 from django_lookup.models import Fingerprint
 from django_lookup.providers.base import ProviderItem
-from django_lookup.services import image_service
+from django_lookup.services import image_prep, image_service
 from django_lookup.services.image_prep import InvalidImage
 from django_lookup.services.image_service import embed_refs, prepare_query
 from tests import fake_embedding, images
@@ -100,10 +101,44 @@ def test_backfill_images_skips_a_row_without_a_picture(pim_provider, eager_celer
 
 def test_a_changed_picture_is_re_embedded(catalog):
     embed_refs(KIND, ["SKU-1"])
-    before = _row("SKU-1").image_sha1
-    Path(catalog["SKU-1"]).write_bytes(images.encode(images.product_image(99)))
+    row = _row("SKU-1")
+    new_picture = _png()
+    expected_vector = _expected_vector(new_picture)
+    assert row.image_sha1 != image_prep.digest(new_picture)
+    assert row.image_vec != pytest.approx(expected_vector)
+    Path(catalog["SKU-1"]).write_bytes(new_picture)
+
     assert embed_refs(KIND, ["SKU-1"]) == 1
-    assert _row("SKU-1").image_sha1 != before
+
+    row.refresh_from_db()
+    assert row.image_sha1 == image_prep.digest(new_picture)
+    assert row.image_vec == pytest.approx(expected_vector)
+    assert row.vec_model == fake_embedding.MODEL_ID
+
+
+def test_backfill_retries_a_changed_picture_after_embedding_failure(catalog, eager_celery):
+    embed_refs(KIND, ["SKU-1", "SKU-2"])
+    row = _row("SKU-1")
+    assert row.image_vec is not None and row.vec_model == fake_embedding.MODEL_ID
+    new_picture = _png()
+    assert row.image_sha1 != image_prep.digest(new_picture)
+    Path(catalog["SKU-1"]).write_bytes(new_picture)
+    fake_embedding.fail_with(EmbeddingError)
+
+    call_command("lookup_backfill", "--images")
+
+    row.refresh_from_db()
+    assert row.image_sha1 == image_prep.digest(new_picture)
+    assert row.image_vec is None and row.vec_model == ""
+
+    fake_embedding.fail_with(None)
+    fake_embedding.CALLS.clear()
+    call_command("lookup_backfill", "--images")
+
+    assert fake_embedding.CALLS == [1]
+    row.refresh_from_db()
+    assert row.image_vec == pytest.approx(_expected_vector(new_picture))
+    assert row.vec_model == fake_embedding.MODEL_ID
 
 
 def test_a_row_embedded_by_another_model_is_re_embedded(catalog):
@@ -273,3 +308,8 @@ def test_with_the_provider_off_the_hashes_are_still_written(catalog):
 
 def _png() -> bytes:
     return images.encode(images.product_image(42))
+
+
+def _expected_vector(data: bytes) -> list[float]:
+    encoded = image_prep.encode(image_prep.load_and_crop(data))
+    return HalfVector(fake_embedding.vector_for(encoded)).to_list()

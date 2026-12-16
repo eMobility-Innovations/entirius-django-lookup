@@ -138,10 +138,10 @@ def _prepare(row: Fingerprint, model_id: str) -> _Prepared | None:
 
 
 def _apply(item: _Prepared, vector: list[float] | None, model_id: str) -> None:
-    """Hashes always; the vector only when the backend answered — a NULL vector is retried next run."""
+    """Always store the hashes and clear stale embedding data when no vector is returned."""
     item.row.phash, item.row.image_sha1 = item.phash, item.sha1
-    if vector is not None:
-        item.row.image_vec, item.row.vec_model = vector, model_id
+    item.row.image_vec = vector
+    item.row.vec_model = model_id if vector is not None else ""
 
 
 def _embed(images: list[bytes]) -> list[list[float] | None]:
