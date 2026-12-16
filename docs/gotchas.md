@@ -26,6 +26,9 @@ Install-time traps (extensions, `lookup` queue, OAS 3.1, frozen `dim`, `/embeddi
   them (`fingerprint_service._UPSERT_FIELDS`); a text-only refresh must not blank a hashed picture.
 - **A row embedded by another model is filtered out of the HNSW leg, never deleted** (`vec_model`
   mismatch) — until `lookup_backfill --images` re-embeds it. `lookup_doctor` counts these rows.
+- **A failed embed clears the vector only when the picture changed** (`image_service._apply`): the old
+  vector describes a picture the row no longer has, and a NULL is retried. Same picture with the provider
+  off or a new model keeps the old vector (`tests/test_image_service.py` pins both).
 - **`image_only` never reaches `match`**, whatever the thresholds: two black t-shirts photograph alike.
   A picture is evidence, not proof (`scoring.CAPPING_FLAGS`).
 
