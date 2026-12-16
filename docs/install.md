@@ -82,8 +82,8 @@ Per 1M fingerprints (~500k PIM + ~500k atlas); measured or estimated in the desi
 | Element | Cost | When |
 |---|---|---|
 | Key normalisation | ~0.1 ms/row → minutes | backfill once, then per save |
-| pHash | ~5 ms/image → ~1.5 h | once, then only changed pictures (`image_sha1`) |
-| Embedding, CPU | 30–100 ms/image → 8–25 h; +1–2 GB RAM per process | once, then only changed pictures |
+| pHash | ~5 ms/image → ~1.5 h | on initial processing and whenever the image task prepares the picture for embedding |
+| Embedding, CPU | 30–100 ms/image → 8–25 h; +1–2 GB RAM per process | on initial processing, picture changes, missing vectors or model changes |
 | Embedding, one consumer GPU (RTX 5080) | 1M images ≈ 20–40 min | same |
 | `pg_trgm` GIN | minutes; ~300 MB disk | once |
 | HNSW `halfvec(1152)` | ~0.8 GB data + ~0.8 GB index — keep in `shared_buffers` | once |

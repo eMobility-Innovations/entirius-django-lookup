@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Image backfill and fingerprint refresh retry missing image vectors even when the image digest
+  and embedding model stamp are current.
+
 ## 0.5.0 — 2026-12-15
 
 - Optional vision verifier: `LOOKUP_VISION` (off by default) points at an OpenAI-compatible
