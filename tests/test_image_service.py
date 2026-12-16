@@ -306,6 +306,27 @@ def test_with_the_provider_off_the_hashes_are_still_written(catalog):
     assert row.phash is not None and row.image_vec is None
 
 
+def test_turning_the_provider_off_keeps_the_existing_vectors(catalog):
+    """Same picture, no backend: the stored vector still describes it, so it is never cleared."""
+    embed_refs(KIND, ["SKU-1"])
+    before = _row("SKU-1")
+    with override_settings(LOOKUP_EMBEDDING={"provider": "none"}):
+        assert embed_refs(KIND, ["SKU-1"]) == 1
+    row = _row("SKU-1")
+    assert row.image_vec == pytest.approx(before.image_vec)
+    assert row.vec_model == fake_embedding.MODEL_ID
+
+
+def test_a_model_switch_with_a_dead_backend_keeps_the_old_vector(catalog):
+    """factory.current_model_id: rows embedded by another model stay invisible, never deleted."""
+    embed_refs(KIND, ["SKU-1"])
+    Fingerprint.objects.filter(ref="SKU-1").update(vec_model="older-model")
+    fake_embedding.fail_with(EmbeddingError)
+    assert embed_refs(KIND, ["SKU-1"]) == 1
+    row = _row("SKU-1")
+    assert row.image_vec is not None and row.vec_model == "older-model"
+
+
 def _png() -> bytes:
     return images.encode(images.product_image(42))
 
