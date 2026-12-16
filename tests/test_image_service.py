@@ -7,6 +7,7 @@
 from pathlib import Path
 
 import pytest
+from django.core.management import call_command
 from django.test import override_settings
 
 from django_lookup.embedding.base import EmbeddingError
@@ -59,6 +60,42 @@ def test_an_unchanged_picture_is_skipped_on_the_next_run(catalog):
     fake_embedding.CALLS.clear()
     assert embed_refs(KIND, ["SKU-1"]) == 0
     assert fake_embedding.CALLS == []
+
+
+def test_backfill_images_re_embeds_a_null_vector_with_current_digest_and_model(catalog, eager_celery):
+    embed_refs(KIND, ["SKU-1", "SKU-2"])
+    row = _row("SKU-1")
+    Fingerprint.objects.filter(pk=row.pk).update(image_vec=None)
+    fake_embedding.CALLS.clear()
+
+    call_command("lookup_backfill", "--images")
+
+    healed = _row("SKU-1")
+    assert healed.image_vec is not None
+    assert (healed.image_sha1, healed.phash, healed.vec_model) == (row.image_sha1, row.phash, row.vec_model)
+    assert fake_embedding.CALLS == [1]
+
+
+def test_backfill_images_skips_a_current_vector(catalog, eager_celery):
+    embed_refs(KIND, ["SKU-1", "SKU-2"])
+    fake_embedding.CALLS.clear()
+
+    call_command("lookup_backfill", "--images")
+
+    assert fake_embedding.CALLS == []
+
+
+def test_backfill_images_skips_a_row_without_a_picture(pim_provider, eager_celery):
+    pim_provider.add(ProviderItem(ref="SKU-9", name_by_lang={"pl": "x"}))
+    row = Fingerprint.objects.create(kind=KIND, ref="SKU-9")
+    modified_at = row.modified_at
+
+    call_command("lookup_backfill", "--images")
+
+    row.refresh_from_db()
+    assert fake_embedding.CALLS == []
+    assert row.image_vec is None and not row.image_sha1
+    assert row.modified_at == modified_at
 
 
 def test_a_changed_picture_is_re_embedded(catalog):
