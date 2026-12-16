@@ -20,8 +20,8 @@ from django_lookup.settings import image_enabled
 def refresh_fingerprint(kind: str, ref: str) -> str:
     """Rebuild one row from its provider. Enqueued by the freshness signals (signals.py).
 
-    A rebuilt row keeps its image columns, so the picture is re-checked in its own task — a changed
-    photo is the only thing that makes it do any work (`image_sha1`).
+    A rebuilt row keeps its image columns. The image task re-embeds a changed picture or a picture
+    whose vector is missing or comes from an older model.
     """
     outcome = fingerprint_service.refresh(kind, ref)
     if outcome == fingerprint_service.REFRESHED and image_enabled():

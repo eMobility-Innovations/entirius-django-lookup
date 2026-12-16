@@ -128,7 +128,8 @@ def _prepare(row: Fingerprint, model_id: str) -> _Prepared | None:
         return None
     if (data := _safe(row, _load, source)) is None:
         return None
-    if (sha1 := image_prep.digest(data)) == row.image_sha1 and row.vec_model == model_id:
+    sha1 = image_prep.digest(data)
+    if sha1 == row.image_sha1 and row.vec_model == model_id and row.image_vec is not None:
         return None
     if (image := _safe(row, image_prep.load_and_crop, data)) is None:
         return None
@@ -137,10 +138,18 @@ def _prepare(row: Fingerprint, model_id: str) -> _Prepared | None:
 
 
 def _apply(item: _Prepared, vector: list[float] | None, model_id: str) -> None:
-    """Hashes always; the vector only when the backend answered — a NULL vector is retried next run."""
+    """Hashes always; the vector when the backend answered — a NULL vector is retried next run.
+
+    With no vector, the stored one is cleared only when the picture changed: it then describes a
+    picture the row no longer has. Same picture (provider off, model switch) keeps it — a row on
+    another model is filtered out of search, never deleted (docs/gotchas.md § Image layer).
+    """
+    picture_changed = item.row.image_sha1 != item.sha1
     item.row.phash, item.row.image_sha1 = item.phash, item.sha1
     if vector is not None:
         item.row.image_vec, item.row.vec_model = vector, model_id
+    elif picture_changed:
+        item.row.image_vec, item.row.vec_model = None, ""
 
 
 def _embed(images: list[bytes]) -> list[list[float] | None]:
