@@ -20,12 +20,12 @@ from types import ModuleType
 
 from django.contrib.auth.base_user import AbstractBaseUser
 
-from django_lookup.enums import DecisionAuto, DecisionSource, MatchKind
+from django_lookup.enums import DECISION_RANK, DecisionAuto, DecisionSource, MatchKind
 from django_lookup.models import DedupDecision, Fingerprint
 from django_lookup.providers.base import BasicData
 from django_lookup.providers.registry import get_provider
 from django_lookup.schemas.requests.lookup import LookupQuery
-from django_lookup.services import blocking, image_service, query_parser
+from django_lookup.services import blocking, image_service, query_parser, vision_service
 from django_lookup.services.image_service import QueryImage
 from django_lookup.services.query_parser import ParsedQuery
 from django_lookup.services.scoring import PairScore, Reason, score_pair
@@ -37,7 +37,6 @@ logger = logging.getLogger("process")
 WARNING_IMAGE_UNAVAILABLE = "image_layer_unavailable"
 WARNING_KIND_UNAVAILABLE = "kind_unavailable:{kind}"
 # Best decision wins when a check returns several candidates.
-_DECISION_RANK = {DecisionAuto.MATCH: 2, DecisionAuto.REVIEW: 1, DecisionAuto.NO_MATCH: 0}
 
 
 @dataclass(frozen=True)
@@ -217,16 +216,20 @@ def _by_score(pair: _Scored) -> tuple:
 
 
 def _pipeline(
-    query: LookupQuery, image_data: bytes | None, rank: _RankKey
+    query: LookupQuery, image_data: bytes | None, rank: _RankKey, verify: bool = False
 ) -> tuple[ParsedQuery, list[_Scored], list[str]]:
-    """Parse, block and score — the one pass shared by `search` and `check`; `rank` orders the cut."""
+    """Parse, block and score — the one pass shared by `search` and `check`; `rank` orders the cut.
+
+    `verify` (check only) lets the vision model judge the candidates its mode picks, before the `limit`
+    cut, so an embedding neighbour the score ranked low is still judged — docs/vision.md § Modes."""
     parsed = query_parser.parse(query)
     scope, warnings = _scope(query)
     image, image_warnings = _query_image(query, image_data)
     rows = blocking.candidates(parsed, scope, image=image) if scope else []
     scored = [(row, score_pair(parsed, row, image)) for row in rows]
     scored.sort(key=rank, reverse=True)
-    return parsed, scored[: query.limit], warnings + image_warnings
+    scored, vision_warnings = vision_service.verify(parsed, image, scored) if verify else (scored, [])
+    return parsed, scored[: query.limit], warnings + image_warnings + vision_warnings
 
 
 def search(query: LookupQuery, image_data: bytes | None = None) -> SearchResult:
@@ -276,11 +279,11 @@ def check(
     proposal). `log=False` skips the audit write entirely — the calibration harness runs `check()`
     thousands of times per pairs file and does not want a `DedupDecision` row for every one of them.
     """
-    parsed, scored, warnings = _pipeline(query, image_data, _by_score)
+    parsed, scored, warnings = _pipeline(query, image_data, _by_score, verify=True)
     candidates = _candidates(scored)
     decision = max(
         (candidate.decision for candidate in candidates),
-        key=lambda value: _DECISION_RANK[value],
+        key=lambda value: DECISION_RANK[value],
         default=DecisionAuto.NO_MATCH,
     )
     if log:

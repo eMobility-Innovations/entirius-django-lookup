@@ -11,7 +11,9 @@ description: Which test file covers what.
   OpenAPI document (`test_openapi`). Image layer: `test_image_prep` (crop/EXIF/hash stability/format gate),
   `test_embedding` (factory, batching, dimension mismatch, backoff), `test_url_guard`, `test_image_service`
   (skip/retry/degrade), `test_image_blocking` (both SQL legs), `test_image_scoring` (L8 tiers, `image_only`),
-  `test_image_api` (multipart, validation, degrade, throttle) and `test_lookup_doctor`. Calibration:
+  `test_image_api` (multipart, validation, degrade, throttle) and `test_lookup_doctor`. Vision and image modes:
+  `test_vision` (parsing, chat wire shape, decision rules, which candidates each mode judges, doctor) and
+  `test_modes` (each mode end to end through `check()`: zero vision calls, zero embedding calls, the embedding top-k). Calibration:
 `test_eval_service.py` (CSV parsing, threshold sweep, confusion, both recall diagnostics) and
 `test_lookup_eval_command.py` (the command never raises, `--image-only` output shape).
 

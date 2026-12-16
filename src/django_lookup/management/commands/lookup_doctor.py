@@ -17,12 +17,15 @@ from django.db import connection
 from PIL import Image
 
 from django_lookup.constants import EMBEDDING_DIM
-from django_lookup.embedding.base import PROVIDER_NONE, EmbeddingError
+from django_lookup.embedding.base import EmbeddingError
 from django_lookup.embedding.factory import current_model_id, dimension_mismatch, get_embedding_provider
+from django_lookup.enums import ImageMode
 from django_lookup.models import Fingerprint
 from django_lookup.services import image_prep
-from django_lookup.settings import image_enabled
+from django_lookup.settings import image_enabled, image_mode
 from django_lookup.tasks import probe_embedding
+from django_lookup.vision.base import DIFFERENT, SAME, Listing, VisionError
+from django_lookup.vision.factory import get_vision_provider
 
 HNSW_INDEX = "lookup_fp_image_vec_hnsw_idx"
 # Black vs white through a vision tower lands far below this; a text route fed two data URLs
@@ -47,7 +50,14 @@ class Command(BaseCommand):
         parser.add_argument("--worker-timeout", type=int, default=DEFAULT_WORKER_TIMEOUT_S)
 
     def handle(self, *args, **options) -> None:
-        checks = [_settings_check(), _column_check(), _index_check(), _provider_check(), _discrimination_check()]
+        checks = [
+            _settings_check(),
+            _column_check(),
+            _index_check(),
+            _provider_check(),
+            _discrimination_check(),
+            _vision_check(),
+        ]
         if not options["skip_worker"]:
             checks.append(_worker_check(options["worker_timeout"]))
         for check in checks:
@@ -58,11 +68,27 @@ class Command(BaseCommand):
 
 
 def _settings_check() -> Check:
+    mode = image_mode()
+    if mode == ImageMode.OFF:
+        return Check("settings", True, "mode=off: LOOKUP_IMAGE_ENABLED is False — the image layer is off on purpose")
+    if mode == ImageMode.HASH_ONLY:
+        return Check(
+            "settings", False, 'LOOKUP_IMAGE_ENABLED is True but the provider is "none" and LOOKUP_VISION is off'
+        )
+    if mode == ImageMode.VISION:
+        return Check(
+            "settings", True, "mode=vision: no embedding backend, the vision model judges the text legs' candidates"
+        )
+    return Check("settings", True, f"mode={mode}: image layer on, vec_model={current_model_id()}")
+
+
+def _no_embedding_backend() -> str:
+    """Why the embedding probes are skipped, or "" when there is a backend to probe."""
     if not image_enabled():
-        return Check("settings", True, "LOOKUP_IMAGE_ENABLED is False — the image layer is off on purpose")
-    if (model := current_model_id()) == PROVIDER_NONE:
-        return Check("settings", False, 'LOOKUP_IMAGE_ENABLED is True but the provider is "none"')
-    return Check("settings", True, f"image layer on, vec_model={model}")
+        return "skipped, the image layer is off"
+    if image_mode() == ImageMode.VISION:
+        return 'skipped, no embedding backend in mode=vision (LOOKUP_EMBEDDING provider "none")'
+    return ""
 
 
 def _column_check() -> Check:
@@ -95,8 +121,8 @@ def _index_check() -> Check:
 
 def _provider_check() -> Check:
     """A real embedding call from this process — what the web tier can actually do right now."""
-    if not image_enabled():
-        return Check("provider", True, "skipped, the image layer is off")
+    if skipped := _no_embedding_backend():
+        return Check("provider", True, skipped)
     try:
         info = get_embedding_provider().info()
     except EmbeddingError as exc:
@@ -115,8 +141,8 @@ def _discrimination_check() -> Check:
     string instead of decoding it, and every catalog photo shares that prefix, so the whole
     catalog collapses onto one vector. Nothing raises; recall simply goes to noise.
     """
-    if not image_enabled():
-        return Check("discrimination", True, "skipped, the image layer is off")
+    if skipped := _no_embedding_backend():
+        return Check("discrimination", True, skipped)
     try:
         vectors = get_embedding_provider().embed_images([_black(), _white()])
     except EmbeddingError as exc:
@@ -131,6 +157,30 @@ def _discrimination_check() -> Check:
             "reading the pictures (is the URL a text route rather than an image one?)",
         )
     return Check("discrimination", True, f"unlike images embed apart (cosine {similarity:.4f})")
+
+
+def _vision_check() -> Check:
+    """The vision verifier must tell one picture from two unlike ones, like the embedding probe.
+
+    Same image twice -> `same`; a black and a white square -> `different`. A model that cannot see
+    (a text-only route, images dropped by the gateway) fails here instead of voting at random.
+    """
+    if image_mode() not in (ImageMode.EMBEDDING_VISION, ImageMode.VISION):
+        return Check("vision", True, f"skipped, mode={image_mode()} makes no vision call")
+    provider = get_vision_provider()
+    black, white = Listing("square", _black()), Listing("square", _white())
+    try:
+        alike, unlike = provider.compare(black, black), provider.compare(black, white)
+    except VisionError as exc:
+        return Check("vision", False, f"could not compare the probe pair: {exc}")
+    if alike.verdict != SAME or unlike.verdict != DIFFERENT:
+        return Check(
+            "vision",
+            False,
+            f"probe answered {alike.verdict!r} for one picture and {unlike.verdict!r} for black vs white "
+            "(expected 'same' / 'different') — is the model reading the images?",
+        )
+    return Check("vision", True, f"{provider.model_id} tells the probe pictures apart")
 
 
 def _black() -> bytes:
@@ -149,8 +199,8 @@ def _cosine(left: list[float], right: list[float]) -> float:
 
 def _worker_check(timeout: int) -> Check:
     """The worker does the backfill; its network is not the web tier's (notes §Remote GPU, obligation 3)."""
-    if not image_enabled():
-        return Check("worker", True, "skipped, the image layer is off")
+    if skipped := _no_embedding_backend():
+        return Check("worker", True, skipped)
     try:
         answer = probe_embedding.apply_async().get(timeout=timeout)
     except Exception as exc:  # a dead broker, an idle queue and a dead backend all land here

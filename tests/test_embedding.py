@@ -18,7 +18,7 @@ from django_lookup.embedding.factory import (
     embedding_config,
     get_embedding_provider,
 )
-from django_lookup.embedding.http_provider import HttpEmbeddingProvider
+from django_lookup.embedding.http_provider import INFINITY_MAX_BATCH, HttpEmbeddingProvider
 from django_lookup.embedding.null_provider import NullEmbeddingProvider
 from django_lookup.embedding.voyage_provider import VoyageEmbeddingProvider
 from tests import fake_embedding
@@ -179,6 +179,55 @@ def test_a_private_embedding_host_needs_the_allowlist(posted):
         get_embedding_provider().embed_images([b"x"])
     with override_settings(LOOKUP_EMBEDDING=private, LOOKUP_EMBED_ALLOWED_HOSTS=["embed"]):
         assert len(get_embedding_provider().embed_images([b"x"])) == 1
+
+
+def test_the_openai_shape_sends_only_model_and_input(posted):
+    with override_settings(LOOKUP_EMBEDDING=HTTP_SETTINGS):
+        get_embedding_provider().embed_images(IMAGES)
+    assert set(posted[0]["json"]) == {"model", "input"}
+
+
+def test_the_infinity_shape_marks_the_inputs_as_images_and_batches_by_32(posted):
+    many = [f"image-{index}".encode() for index in range(INFINITY_MAX_BATCH + 1)]
+    with override_settings(LOOKUP_EMBEDDING={**HTTP_SETTINGS, "request_shape": "infinity"}):
+        assert len(get_embedding_provider().embed_images(many)) == len(many)
+    assert all(request["json"]["modality"] == "image" for request in posted)
+    assert sorted(len(request["json"]["input"]) for request in posted) == [1, INFINITY_MAX_BATCH]
+
+
+def test_the_vllm_shape_posts_images_to_v2_embed_and_reads_the_float_embeddings(posted):
+    url = "https://93.184.216.34/vllm/v2/embed"
+    posted.answers.append(_Response({"embeddings": {"float": [[1.0], [2.0]]}}))
+    with override_settings(LOOKUP_EMBEDDING={**HTTP_SETTINGS, "url": url, "dim": 1, "request_shape": "vllm"}):
+        results = get_embedding_provider().embed_images(IMAGES)
+    body = posted[0]["json"]
+    assert posted[0]["url"] == url and [result.vector for result in results] == [[1.0], [2.0]]
+    assert set(body) == {"model", "images", "embedding_types"} and body["embedding_types"] == ["float"]
+    assert all(value.startswith("data:image/jpeg;base64,") for value in body["images"])
+
+
+def test_the_vllm_shape_reports_its_dimension_through_info(posted):
+    posted.answers.append(_Response({"embeddings": {"float": [[0.0] * 7]}}))
+    with override_settings(LOOKUP_EMBEDDING={**HTTP_SETTINGS, "request_shape": "vllm"}):
+        info = get_embedding_provider().info()
+    assert (info.model_id, info.dim) == ("siglip", 7)
+
+
+def test_a_vllm_answer_in_the_wrong_shape_is_an_embedding_error(posted):
+    posted.answers.append(_Response(_body(2)))  # OpenAI shape where /v2/embed was configured
+    with (
+        override_settings(LOOKUP_EMBEDDING={**HTTP_SETTINGS, "request_shape": "vllm"}),
+        pytest.raises(EmbeddingError, match="/v2/embed"),
+    ):
+        get_embedding_provider().embed_images(IMAGES)
+
+
+def test_an_unknown_request_shape_is_a_configuration_error():
+    with (
+        override_settings(LOOKUP_EMBEDDING={**HTTP_SETTINGS, "request_shape": "cohere"}),
+        pytest.raises(ImproperlyConfigured, match="request_shape"),
+    ):
+        get_embedding_provider()
 
 
 def test_the_voyage_provider_wraps_every_image_in_a_content_list(posted):
