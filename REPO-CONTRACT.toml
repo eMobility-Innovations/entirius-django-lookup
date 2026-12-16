@@ -1,0 +1,26 @@
+[repo]
+name = "entirius-django-lookup"
+what_it_is = "Reusable Django application for product lookup and deduplication (org fork of entirius/entirius-django-lookup)"
+what_it_does = """
+Answers "does something like this already exist?" across PIM and atlas by identifier, text or
+image: fingerprints provider items, blocks candidates (exact keys, trigram, pHash, HNSW), scores
+each pair level by level and serves /search/ and /check/. The fork carries org overlay commits on
+top of upstream develop; generic fixes are PR'd back upstream.
+"""
+owner = "eMobility-Innovations"
+status = "active"
+
+[rules]
+must = [
+  "The suite runs on PostgreSQL only; the gate points it at the runner's test Postgres (verify.sh).",
+  "Each admin route has an access area declared by its owning app (test_access_ownership.py).",
+]
+
+[tests]
+command = "./verify.sh"
+suite = "tests/"
+covers = """
+Normalizers, blocking, scoring, the lookup and check services, the image pipeline and embedding
+providers, backfill/reconcile, the admin API and access ownership — against a real PostgreSQL with
+pgvector, pg_trgm and unaccent.
+"""
