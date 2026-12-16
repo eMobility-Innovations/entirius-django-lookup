@@ -128,7 +128,8 @@ def _prepare(row: Fingerprint, model_id: str) -> _Prepared | None:
         return None
     if (data := _safe(row, _load, source)) is None:
         return None
-    if (sha1 := image_prep.digest(data)) == row.image_sha1 and row.vec_model == model_id:
+    sha1 = image_prep.digest(data)
+    if sha1 == row.image_sha1 and row.vec_model == model_id and row.image_vec is not None:
         return None
     if (image := _safe(row, image_prep.load_and_crop, data)) is None:
         return None

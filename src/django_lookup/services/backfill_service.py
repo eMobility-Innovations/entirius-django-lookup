@@ -73,8 +73,8 @@ def _delete_stale(kind: str, refs: set[str], batch: int) -> int:
 def enqueue_images(kind: str | None = None, batch: int = IMAGE_TASK_BATCH) -> dict[str, int]:
     """Hand every fingerprint's picture to the `lookup` queue. Returns kind -> refs enqueued.
 
-    Rows, not provider items: the fingerprints already exist and the task skips whatever it has
-    already hashed and embedded, so a repeated run costs one image fetch per row and no vectors.
+    The task fetches the source image for each fingerprint that has one and skips embedding when
+    the image is unchanged and the row already has a vector from the current model.
     """
     enqueued = {}
     for name in _resolve(kind):

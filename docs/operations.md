@@ -42,7 +42,7 @@ Every task runs on queue **`lookup`** (`constants.CELERY_QUEUE`); the host worke
 |---|---|---|
 | `refresh_fingerprint(kind, ref)` | freshness signal, after commit | rebuilds one row from its provider, or deletes it when the provider no longer serves the ref; chains an image task when the row was rebuilt and the image layer is on |
 | `refresh_fingerprints(kind, refs)` | a bulk writer that bypasses signals (atlas full sync) | the batched twin — one publish per `REFRESH_TASK_BATCH` (200) refs, one image publish per batch |
-| `embed_fingerprint_images(kind, refs)` | `lookup_backfill --images`; chained from the refreshes | fetch → pre-crop → pHash → embed → `bulk_update`; skips a row whose `image_sha1` is unchanged *and* `vec_model` current |
+| `embed_fingerprint_images(kind, refs)` | `lookup_backfill --images`; chained from the refreshes | fetch → pre-crop → pHash → embed → `bulk_update`; skips rows without a source picture or with an unchanged `image_sha1`, current `vec_model` and an existing `image_vec` |
 | `probe_embedding()` | `lookup_doctor` | one real embedding call from *inside the worker* — web-tier reachability proves nothing about it |
 
 ## Degradation, never failure
