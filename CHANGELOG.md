@@ -7,6 +7,9 @@
 - Image backfill and fingerprint refresh retry missing image vectors even when the image digest
   and embedding model stamp are current.
 
+- When embedding a changed image fails, clear the old vector and model stamp so backfill can retry
+  the new image.
+
 ## 0.5.0 — 2026-12-15
 
 - Optional vision verifier: `LOOKUP_VISION` (off by default) points at an OpenAI-compatible
