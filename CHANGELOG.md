@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- Name languages are settings. `LOOKUP_NAME_LANGUAGES` (default `["pl", "en", "de"]`, the order that was
+  hard-coded) picks the translation stored in `name_norm`. `LOOKUP_NAME_ALT_LANGUAGES` (default `[]`, off)
+  indexes the listed other translations in the new `Fingerprint.name_alt_norm` (GIN trigram, migration
+  `0005_fingerprint_name_alt_norm`); with it set, the word-similarity blocking leg searches both columns
+  and the token measure (L4 and the text group of `/search/` relevance) takes the best of `name_norm` and
+  each translation, so a query in another catalog language matches by name instead of by the photo alone.
+  With the setting empty nothing changes: `name_alt_norm` stays empty and blocking/scoring run as before.
+  Run `lookup_backfill` after changing either setting.
+
 ### Tests
 
 - An autouse `_no_network` fixture fails any test that opens a non-loopback connection, so the

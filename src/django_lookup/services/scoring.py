@@ -28,6 +28,7 @@ from decimal import Decimal
 
 from rapidfuzz.fuzz import token_set_ratio
 
+from django_lookup.constants import ALT_NAME_SEPARATOR
 from django_lookup.enums import DecisionAuto, MatchKind
 from django_lookup.models import Fingerprint
 from django_lookup.services.image_prep import hamming
@@ -187,20 +188,36 @@ def _trigram_score(similarity: float) -> int:
     return round(WEIGHTS["name_trigram"] * (capped - TRIGRAM_FLOOR) / span)
 
 
+def _candidate_names(candidate: Fingerprint) -> list[str]:
+    """`name_norm` first, then each indexed translation (`name_alt_norm`, empty unless
+    LOOKUP_NAME_ALT_LANGUAGES is set)."""
+    alternatives = (candidate.name_alt_norm or "").split(ALT_NAME_SEPARATOR)
+    return [name for name in (candidate.name_norm, *alternatives) if name]
+
+
+def _best_tokens(query: ParsedQuery, candidate: Fingerprint) -> tuple[float, str]:
+    """L4 measure: the best token_set_ratio over the candidate's names, and the name that gave it."""
+    if not query.name_norm:
+        return 0.0, ""
+    scored = [(token_set_ratio(query.name_norm, name) / 100, name) for name in _candidate_names(candidate)]
+    return max(scored, default=(0.0, ""), key=lambda pair: pair[0])
+
+
 def _name_level(query: ParsedQuery, candidate: Fingerprint) -> tuple[list[Reason], set[str]]:
-    """L3 + L4 — trigram (blocking measure) and token_set_ratio (reordered titles)."""
-    if not query.name_norm or not candidate.name_norm:
+    """L3 + L4 — trigram (blocking measure, on `name_norm`) and token_set_ratio (reordered titles, best
+    over `name_norm` and the indexed translations)."""
+    if not query.name_norm or not _candidate_names(candidate):
         return [], set()
     reasons = []
     similarity = float(getattr(candidate, "name_similarity", 0.0) or 0.0)
     if similarity >= TRIGRAM_FLOOR and (points := _trigram_score(similarity)):
         label = f"Name similar (trigram {similarity:.2f})"
         reasons.append(Reason("name_trigram", label, points, _observed(query.name_norm, candidate.name_norm)))
-    ratio = token_set_ratio(query.name_norm, candidate.name_norm) / 100
+    ratio, name = _best_tokens(query, candidate)
     if ratio >= TOKENS_WEAK:
         code = "name_tokens_strong" if ratio >= TOKENS_STRONG else "name_tokens_weak"
         label = f"Name tokens overlap ({ratio:.2f})"
-        reasons.append(_reason(code, label, query.name_norm, candidate.name_norm))
+        reasons.append(_reason(code, label, query.name_norm, name))
     return reasons, set()
 
 
@@ -319,10 +336,8 @@ def _identifier_relevance(reasons: list[Reason]) -> int:
 
 
 def _text_relevance(query: ParsedQuery, candidate: Fingerprint) -> int:
-    if not query.name_norm or not candidate.name_norm:
-        return 0
     trigram = float(getattr(candidate, "name_similarity", 0.0) or 0.0)
-    tokens = token_set_ratio(query.name_norm, candidate.name_norm) / 100
+    tokens, _ = _best_tokens(query, candidate)
     return max(_linear(trigram, TRIGRAM_FLOOR, TRIGRAM_CEILING), _linear(tokens, TOKENS_WEAK, 1.0))
 
 

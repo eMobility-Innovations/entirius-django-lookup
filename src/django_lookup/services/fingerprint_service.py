@@ -9,19 +9,19 @@ The only place that maps a ProviderItem -> columns, and the only place that writ
 
 from decimal import Decimal, InvalidOperation
 
+from django_lookup.constants import ALT_NAME_SEPARATOR
 from django_lookup.enums import FingerprintKind
 from django_lookup.models import Fingerprint
 from django_lookup.normalize import normalize_brand, normalize_gtin, normalize_mpn, normalize_name
 from django_lookup.providers.base import ProviderItem
 from django_lookup.providers.registry import get_provider
+from django_lookup.settings import get_name_alt_languages, get_name_languages
 
 # `refresh` outcomes — the task branches on them, so they are constants, not literals.
 REFRESHED = "refreshed"
 DELETED = "deleted"
 ABSENT = "absent"
 
-# Preferred name language order; falls back to any non-empty translation.
-_NAME_LANGS = ("pl", "en", "de")
 _DIMENSION_ATTRS = ("weight", "width", "height", "deep")
 # Columns an upsert overwrites. The image layer (plan 05) owns phash/image_vec/vec_model/
 # image_sha1 and computes them from the fetched picture — a provider refresh must not blank them.
@@ -31,6 +31,7 @@ _UPSERT_FIELDS = [
     "brand_norm",
     "mpn_norm",
     "name_norm",
+    "name_alt_norm",
     "name_tokens",
     "pack_qty",
     "color",
@@ -47,10 +48,23 @@ _UPSERT_FIELDS = [
 def pick_name(name_by_lang: dict[str, str]) -> str:
     """Preferred-language name, falling back to any non-empty translation (eval_service reuses this
     so the calibration query picks the same name build_fingerprint would have)."""
-    for lang in _NAME_LANGS:
+    for lang in get_name_languages():
         if name := name_by_lang.get(lang):
             return name
     return next((name for name in name_by_lang.values() if name), "")
+
+
+def alt_names(name_by_lang: dict[str, str], brand: str, name_norm: str) -> str:
+    """`name_alt_norm`: the LOOKUP_NAME_ALT_LANGUAGES translations, normalised like the name, in setting
+    order, without empties and without repeating `name_norm` or each other. Empty when the setting is."""
+    seen = {name_norm}
+    names = []
+    for lang in get_name_alt_languages():
+        normalised = normalize_name(name_by_lang.get(lang) or "", brand=brand).name_norm
+        if normalised and normalised not in seen:
+            seen.add(normalised)
+            names.append(normalised)
+    return ALT_NAME_SEPARATOR.join(names)
 
 
 def _decimal_or_none(value: object) -> Decimal | None:
@@ -77,6 +91,7 @@ def build_fingerprint(item: ProviderItem, kind: str) -> Fingerprint:
         brand_norm=brand or name.brand,
         mpn_norm=normalize_mpn(item.mpn).strict,
         name_norm=name.name_norm,
+        name_alt_norm=alt_names(item.name_by_lang, brand, name.name_norm),
         name_tokens=name.tokens,
         pack_qty=name.pack_qty,
         color=name.color,
