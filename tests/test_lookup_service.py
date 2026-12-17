@@ -10,6 +10,7 @@ from django_lookup.enums import DecisionAuto, DecisionSource, FingerprintKind, M
 from django_lookup.models import DedupDecision, Fingerprint
 from django_lookup.providers.base import ProviderItem
 from django_lookup.schemas.requests.lookup import LookupQuery
+from django_lookup.services import image_service
 from django_lookup.services.fingerprint_service import build_fingerprint, upsert_fingerprints
 from django_lookup.services.lookup_service import (
     WARNING_IMAGE_UNAVAILABLE,
@@ -133,7 +134,11 @@ def test_a_kind_without_a_provider_warns_instead_of_failing(pim_provider):
     assert [hit.ref for hit in result.hits] == ["SKU-1"]
 
 
-def test_an_image_query_warns_that_the_image_layer_is_not_wired_yet(pim_provider):
+def test_an_image_query_warns_that_the_image_layer_is_not_wired_yet(pim_provider, monkeypatch):
+    def unreachable(url, **_kwargs):
+        raise OSError(f"unreachable: {url}")  # what a dead or refused image host raises; the suite never fetches
+
+    monkeypatch.setattr(image_service, "fetch_remote", unreachable)
     add_product(pim_provider, "SKU-1", "Wiertarka udarowa Bosch", GTIN)
     result = search(LookupQuery(q=GTIN, image_url="https://example.com/a.jpg"))
     assert WARNING_IMAGE_UNAVAILABLE in result.warnings

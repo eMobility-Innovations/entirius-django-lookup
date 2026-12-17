@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- An autouse `_no_network` fixture fails any test that opens a non-loopback connection, so the
+  suite never egresses (a dead image host used to be reached, and swallowed, by
+  `test_an_image_query_warns_that_the_image_layer_is_not_wired_yet`); that test now stubs
+  `fetch_remote`. `tests/test_no_network.py` proves the guard both ways.
+
 ## 0.5.1 — 2026-12-16
 
 ### Fixed
