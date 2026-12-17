@@ -1,14 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.5.1 — 2026-12-16
 
 ### Fixed
 
 - Image backfill and fingerprint refresh retry missing image vectors even when the image digest
   and embedding model stamp are current.
-
-- When embedding a changed image fails, clear the old vector and model stamp so backfill can retry
-  the new image.
+- A changed image that gets no vector (backend down, provider `none`) clears the old vector and model
+  stamp, so search never matches the previous picture and backfill retries the new one; an unchanged
+  image keeps its vector.
 
 ## 0.5.0 — 2026-12-15
 
