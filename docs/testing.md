@@ -19,6 +19,8 @@ description: Which test file covers what.
 
 ## Database and fixtures
 
+- No network: the autouse `_no_network` fixture (`tests/conftest.py`) fails any non-loopback
+  `connect`; stub the outbound call (e.g. `image_service.fetch_remote`) instead. `test_no_network` guards it.
 - Postgres only (`tests/settings.py`): `DATABASE_URL` wins, else
   `LOOKUP_TEST_DB_HOST/PORT/NAME/USER/PASSWORD` (the defaults point at the database of the entirius-zeno harness
   on its host port). The role needs CREATE DATABASE + CREATE EXTENSION. Migrations run in tests.

@@ -2,10 +2,46 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+import ipaddress
+import socket
+
 import pytest
 from django.test import override_settings
 
 from django_lookup.providers import registry
+
+_REAL_CONNECT = socket.socket.connect
+_REAL_CONNECT_EX = socket.socket.connect_ex
+
+
+def _is_loopback(sock: socket.socket, address) -> bool:
+    if sock.family == getattr(socket, "AF_UNIX", None):
+        return True
+    try:
+        return ipaddress.ip_address(address[0]).is_loopback
+    except (TypeError, ValueError, IndexError):
+        return False
+
+
+def _refuse_off_host(sock: socket.socket, address) -> None:
+    if not _is_loopback(sock, address):
+        pytest.fail(f"the suite never leaves the process: a test tried to connect to {address!r}", pytrace=True)
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """Any connect that is not loopback (the test Postgres) fails the test, past any `except Exception`."""
+
+    def connect(sock, address):
+        _refuse_off_host(sock, address)
+        return _REAL_CONNECT(sock, address)
+
+    def connect_ex(sock, address):
+        _refuse_off_host(sock, address)
+        return _REAL_CONNECT_EX(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
 
 
 @pytest.fixture
