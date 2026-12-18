@@ -9,8 +9,9 @@ import pytest
 
 from django_lookup.enums import FingerprintKind
 from django_lookup.models import Fingerprint
+from django_lookup.normalize import normalize_brand, normalize_mpn
 from django_lookup.providers.base import ProviderItem
-from django_lookup.services.fingerprint_service import build_fingerprint
+from django_lookup.services.fingerprint_service import build_fingerprint, upsert_fingerprints
 
 FULL = ProviderItem(
     ref="42",
@@ -64,3 +65,41 @@ def test_fingerprint_saves_and_enforces_unique_kind_ref():
 
     with pytest.raises(IntegrityError):
         build_fingerprint(FULL, "pim_product").save()
+
+
+# A Woo store can serialise every brand of a product into one attribute; normalize_brand passes an
+# unrecognised string through, so the normalised value can exceed its varchar column.
+LONG_BRAND = ", ".join(f"Brand Number {i} Limited Edition" for i in range(12))  # > 255 chars
+LONG_MPN = "AB12-" * 80  # strict form > 255 chars
+OVERSIZED = ProviderItem(ref="long-1", brand=LONG_BRAND, mpn=LONG_MPN, name_by_lang={"en": "Drill"})
+
+
+def _limit(field_name: str) -> int:
+    return Fingerprint._meta.get_field(field_name).max_length
+
+
+def test_oversized_values_are_clamped_to_column_max_length():
+    assert len(normalize_brand(LONG_BRAND)) > _limit("brand_norm")
+    assert len(normalize_mpn(LONG_MPN).strict) > _limit("mpn_norm")
+    fp = build_fingerprint(OVERSIZED, FingerprintKind.PIM_PRODUCT)
+    assert fp.brand_norm == normalize_brand(LONG_BRAND)[: _limit("brand_norm")]
+    assert fp.mpn_norm == normalize_mpn(LONG_MPN).strict[: _limit("mpn_norm")]
+
+
+def test_values_within_limits_are_unchanged():
+    fp = build_fingerprint(FULL, FingerprintKind.PIM_PRODUCT)
+    assert (fp.brand_norm, fp.mpn_norm, fp.color) == ("bosch", "GSR12V35", "blue")
+
+
+def test_identity_ref_is_never_clamped():
+    # Truncating `ref` would merge distinct items into one (kind, ref) row on upsert.
+    ref = "r" * 300
+    assert build_fingerprint(ProviderItem(ref=ref), FingerprintKind.PIM_PRODUCT).ref == ref
+
+
+@pytest.mark.django_db
+def test_oversized_item_upserts_without_overflow():
+    assert upsert_fingerprints([build_fingerprint(OVERSIZED, FingerprintKind.PIM_PRODUCT)]) == 1
+    row = Fingerprint.objects.get(kind=FingerprintKind.PIM_PRODUCT, ref="long-1")
+    assert len(row.brand_norm) == _limit("brand_norm")
+    assert len(row.mpn_norm) == _limit("mpn_norm")

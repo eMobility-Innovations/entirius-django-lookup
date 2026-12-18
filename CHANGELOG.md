@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `build_fingerprint` cuts normalised values to their column's `max_length` (`brand_norm`, `mpn_norm`,
+  `color`, `size`, `gtin14`; limits read from the model). A source that serialises a whole brand list
+  into one attribute used to abort the `lookup_backfill` batch with `value too long for type character
+  varying(255)`. The `kind`/`ref` key is never cut, so distinct items cannot merge into one row.
+
 ## 0.6.0 — 2026-12-18
 
 ### Added

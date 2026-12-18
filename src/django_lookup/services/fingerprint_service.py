@@ -9,6 +9,8 @@ The only place that maps a ProviderItem -> columns, and the only place that writ
 
 from decimal import Decimal, InvalidOperation
 
+from django.db import models
+
 from django_lookup.constants import ALT_NAME_SEPARATOR
 from django_lookup.enums import FingerprintKind
 from django_lookup.models import Fingerprint
@@ -43,6 +45,13 @@ _UPSERT_FIELDS = [
     "source_updated_at",
     "modified_at",
 ]
+# Upserted varchar columns and their limits, read from the model so a changed max_length follows.
+# `kind`/`ref` are the conflict key and are never cut: truncating them would merge distinct items.
+_CLAMPED_LIMITS = {
+    field.name: field.max_length
+    for field in Fingerprint._meta.concrete_fields
+    if isinstance(field, models.CharField) and field.max_length and field.name in _UPSERT_FIELDS
+}
 
 
 def pick_name(name_by_lang: dict[str, str]) -> str:
@@ -76,6 +85,16 @@ def _decimal_or_none(value: object) -> Decimal | None:
         return None
 
 
+def _clamp_to_columns(fingerprint: Fingerprint) -> Fingerprint:
+    """Cut normalised values to their column's max_length — a source can serialise a whole brand
+    list into one attribute, and Postgres rejects the batch instead of storing a longer varchar."""
+    for name, limit in _CLAMPED_LIMITS.items():
+        value = getattr(fingerprint, name)
+        if isinstance(value, str) and len(value) > limit:
+            setattr(fingerprint, name, value[:limit])
+    return fingerprint
+
+
 def build_fingerprint(item: ProviderItem, kind: str) -> Fingerprint:
     if kind not in FingerprintKind.values:
         raise ValueError(f"unknown fingerprint kind {kind!r} (known: {FingerprintKind.values})")
@@ -83,7 +102,7 @@ def build_fingerprint(item: ProviderItem, kind: str) -> Fingerprint:
     brand = normalize_brand(item.brand)
     name = normalize_name(pick_name(item.name_by_lang), brand=brand)
     dims = {attr: _decimal_or_none(item.attrs.get(attr)) for attr in _DIMENSION_ATTRS}
-    return Fingerprint(
+    fingerprint = Fingerprint(
         kind=kind,
         ref=item.ref,
         gtin14=gtin.gtin14,
@@ -99,6 +118,7 @@ def build_fingerprint(item: ProviderItem, kind: str) -> Fingerprint:
         source_updated_at=item.updated_at,
         **dims,
     )
+    return _clamp_to_columns(fingerprint)
 
 
 def upsert_fingerprints(fingerprints: list[Fingerprint]) -> int:
