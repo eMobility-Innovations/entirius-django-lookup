@@ -29,3 +29,6 @@ IMAGE_TASK_BATCH = 32
 # publish it draws from the shared `lookup` queue reasonable. Callers importing a large feed
 # (atlas full sync) enqueue in chunks of this size instead of one publish per changed row.
 REFRESH_TASK_BATCH = 200
+
+# Joins the translations in `Fingerprint.name_alt_norm`; scoring splits on it to judge each one.
+ALT_NAME_SEPARATOR = " | "

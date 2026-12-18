@@ -40,7 +40,12 @@ from django_lookup.models import Fingerprint
 from django_lookup.services.image_service import QueryImage
 from django_lookup.services.query_parser import ParsedQuery
 from django_lookup.services.scoring import TRIGRAM_FLOOR
-from django_lookup.settings import get_hnsw_ef_search, get_image_top_k, get_phash_max_distance
+from django_lookup.settings import (
+    get_hnsw_ef_search,
+    get_image_top_k,
+    get_name_alt_languages,
+    get_phash_max_distance,
+)
 
 TRIGRAM_LIMIT = 50  # top-N of the fuzzy leg (research r02 §1)
 WORD_LIMIT = 50  # top-N of the word-similarity leg
@@ -154,11 +159,23 @@ def _words(base: QuerySet, parsed: ParsedQuery) -> list[Fingerprint]:
     """
     if len(parsed.name_tokens) < MIN_WORD_TOKENS:
         return []
-    queryset = base.filter(name_norm__trigram_word_similar=parsed.name_norm).annotate(
-        word_similarity=TrigramWordSimilarity(parsed.name_norm, "name_norm")
-    )
+    if get_name_alt_languages():
+        queryset = _words_with_translations(base, parsed.name_norm)
+    else:
+        queryset = base.filter(name_norm__trigram_word_similar=parsed.name_norm).annotate(
+            word_similarity=TrigramWordSimilarity(parsed.name_norm, "name_norm")
+        )
     queryset = queryset.filter(word_similarity__gte=WORD_SIMILARITY_FLOOR)
     return list(queryset.order_by("-word_similarity", "id")[:WORD_LIMIT])
+
+
+def _words_with_translations(base: QuerySet, text: str) -> QuerySet:
+    """The word leg over `name_norm` and the indexed translations (`name_alt_norm`), best of both —
+    a query typed in another catalog language than `name_norm` still blocks by name. Only when
+    LOOKUP_NAME_ALT_LANGUAGES is set; otherwise `_words` runs exactly as before."""
+    matches = Q(name_norm__trigram_word_similar=text) | Q(name_alt_norm__trigram_word_similar=text)
+    similarity = Greatest(TrigramWordSimilarity(text, "name_norm"), TrigramWordSimilarity(text, "name_alt_norm"))
+    return base.filter(matches).annotate(word_similarity=similarity)
 
 
 def _near_hash(base: QuerySet, image: QueryImage | None) -> list[Fingerprint]:

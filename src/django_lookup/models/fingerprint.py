@@ -27,6 +27,8 @@ class Fingerprint(BaseModel):
     brand_norm = models.CharField(max_length=255, blank=True, default="")
     mpn_norm = models.CharField(max_length=255, blank=True, default="")
     name_norm = models.TextField(blank=True, default="")
+    # Other translations (LOOKUP_NAME_ALT_LANGUAGES), normalised, joined by constants.ALT_NAME_SEPARATOR.
+    name_alt_norm = models.TextField(blank=True, default="")
     name_tokens = ArrayField(models.TextField(), default=list, blank=True)
     pack_qty = models.PositiveIntegerField(null=True, blank=True)
     color = models.CharField(max_length=64, blank=True, default="")
@@ -48,6 +50,7 @@ class Fingerprint(BaseModel):
         indexes = [
             models.Index(fields=["brand_norm", "mpn_norm"], name="lookup_fp_brand_mpn_idx"),
             GinIndex(fields=["name_norm"], name="lookup_fp_name_trgm_idx", opclasses=["gin_trgm_ops"]),
+            GinIndex(fields=["name_alt_norm"], name="lookup_fp_name_alt_trgm_idx", opclasses=["gin_trgm_ops"]),
             HnswIndex(
                 fields=["image_vec"],
                 name="lookup_fp_image_vec_hnsw_idx",

@@ -21,7 +21,7 @@ rebuilt whenever the provider's own data changes (freshness signals) or explicit
 | Group | Columns | Purpose |
 |---|---|---|
 | Identifiers | `gtin14` (+ `gtin_trusted`), `brand_norm`, `mpn_norm` | Exact-match keys — GS1-validated GTIN, folded brand, normalised MPN |
-| Name | `name_norm` (GIN trigram), `name_tokens` (sorted, for Jaccard/token overlap) | Fuzzy-match keys |
+| Name | `name_norm` (GIN trigram), `name_tokens` (sorted, for Jaccard/token overlap), `name_alt_norm` (GIN trigram, other translations) | Fuzzy-match keys |
 | Variant | `pack_qty`, `color`, `size` | Discriminators — never let fuzzy evidence outvote them |
 | Physical | `weight`, `width`, `height`, `deep` (Decimal) | Tolerance-based agreement, silent when absent on either side |
 | Image | `phash` (signed 64-bit), `image_vec` (`halfvec(EMBEDDING_DIM)`, HNSW cosine), `vec_model`, `image_sha1` | Perceptual hash + embedding evidence (image layer) |
@@ -30,6 +30,17 @@ rebuilt whenever the provider's own data changes (freshness signals) or explicit
 `kind` is the key into `settings.LOOKUP_PROVIDERS` (`FingerprintKind`: `pim_product` /
 `atlas_source_product`); `ref` is the catalog's own identifier (a PIM sku, or `<source_idx>:<external_id>`
 for an atlas source product).
+
+**Name languages.** A provider hands every translation (`ProviderItem.name_by_lang`); `name_norm` is the
+first non-empty one in `LOOKUP_NAME_LANGUAGES` (default `pl`, `en`, `de`, then any). A catalog kept in
+one language and queried in another (a supplier feed, a marketplace export) would otherwise never match
+by name: a Polish `name_norm` against an English query gives trigram ≈ 0.1 and no token overlap, so
+the photo alone carries the hit and every variant sharing that packshot ties. `LOOKUP_NAME_ALT_LANGUAGES`
+(default empty: off) indexes the listed translations in `name_alt_norm`, normalised the same way and
+joined by `constants.ALT_NAME_SEPARATOR`. With it set, the word-similarity leg searches both columns and
+the token measure (L4, and the text group of relevance) takes the best of `name_norm` and each
+translation; the trigram measure (L3) stays on `name_norm`. Changing either setting takes a
+`lookup_backfill` to rewrite existing rows.
 
 ## Blocking: cheap candidate generation
 

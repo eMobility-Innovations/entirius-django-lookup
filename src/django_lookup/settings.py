@@ -20,6 +20,7 @@ DEFAULT_EMBED_CONCURRENCY = 2  # the embedding box is shared hardware (notes §R
 DEFAULT_HNSW_EF_SEARCH = 60  # pgvector recall knob (research r01 §4)
 DEFAULT_IMAGE_TOP_K = 20  # neighbours per image leg (research r01 §3)
 DEFAULT_PHASH_MAX_DISTANCE = 10  # bits; the free near-exact gate
+DEFAULT_NAME_LANGUAGES: tuple[str, ...] = ("pl", "en", "de")
 
 
 def get_providers() -> dict[str, str]:
@@ -85,3 +86,13 @@ def get_phash_max_distance() -> int:
 def block_private_hosts() -> bool:
     """SSRF guard master switch; False only in a dev harness whose fixtures live on a private network."""
     return bool(getattr(settings, "LOOKUP_BLOCK_PRIVATE_HOSTS", True))
+
+
+def get_name_languages() -> tuple[str, ...]:
+    """Translation order for `name_norm`; the first non-empty wins, then any other non-empty one."""
+    return tuple(getattr(settings, "LOOKUP_NAME_LANGUAGES", DEFAULT_NAME_LANGUAGES))
+
+
+def get_name_alt_languages() -> tuple[str, ...]:
+    """Extra translations indexed in `name_alt_norm` and searched by name. Empty (the default): off."""
+    return tuple(getattr(settings, "LOOKUP_NAME_ALT_LANGUAGES", ()))

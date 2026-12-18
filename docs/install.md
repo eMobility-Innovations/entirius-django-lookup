@@ -34,6 +34,8 @@ call time, so `override_settings` and the host always win — except `dim`, see 
 | `LOOKUP_HNSW_EF_SEARCH` | `60` | `hnsw.ef_search` for the image blocking leg |
 | `LOOKUP_IMAGE_TOP_K` | `20` | neighbours each image leg hands to scoring |
 | `LOOKUP_PHASH_MAX_DISTANCE` | `10` | width of the free pHash gate, in bits |
+| `LOOKUP_NAME_LANGUAGES` | `["pl", "en", "de"]` | translation order for `name_norm` (first non-empty wins, then any) — `concept.md` § Name languages |
+| `LOOKUP_NAME_ALT_LANGUAGES` | `[]` | other translations indexed in `name_alt_norm` and searched by name; empty = off. Either change needs `lookup_backfill` |
 | `LOOKUP_BLOCK_PRIVATE_HOSTS` | `True` | SSRF guard master switch — `False` only in a dev harness |
 
 The last three are the tuning knobs; profiles in `operations.md` § Deepening the image search.
