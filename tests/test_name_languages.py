@@ -82,6 +82,7 @@ def _variant(ref: str, alt: str) -> Fingerprint:
     return row
 
 
+@override_settings(LOOKUP_NAME_ALT_LANGUAGES=["en"])
 def test_a_query_in_an_indexed_translation_ranks_the_right_variant_first():
     parsed = parse(LookupQuery(name="Valve No Leak Adaptor Short"))
     short = score_pair(parsed, _variant("SHORT", "valve no leak adaptor short"), _image())
@@ -98,6 +99,13 @@ def test_without_indexed_translations_scoring_is_unchanged():
     assert pair.relevance == 50
     assert pair.score == WEIGHTS["image_near_exact"] + WEIGHTS["image_similar_strong"]
     assert not any(reason.code.startswith("name_") for reason in pair.reasons)
+
+
+def test_a_row_indexed_before_the_setting_was_switched_off_scores_by_its_name_only():
+    """Switched off without a backfill: `name_alt_norm` is still in the row, scoring ignores it like blocking does."""
+    parsed = parse(LookupQuery(name="Valve No Leak Adaptor Short"))
+    stale = score_pair(parsed, _variant("SHORT", "valve no leak adaptor short"), _image())
+    assert stale == score_pair(parsed, _variant("SHORT", ""), _image())
 
 
 # --- blocking ---
