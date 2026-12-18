@@ -11,6 +11,7 @@
   and the token measure (L4 and the text group of `/search/` relevance) takes the best of `name_norm` and
   each translation, so a query in another catalog language matches by name instead of by the photo alone.
   With the setting empty nothing changes: `name_alt_norm` stays empty and blocking/scoring run as before.
+  Switched off again, blocking and scoring both ignore the translations still in the rows.
   Run `lookup_backfill` after changing either setting.
 
 ### Tests

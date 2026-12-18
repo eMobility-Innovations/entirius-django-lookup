@@ -34,7 +34,7 @@ from django_lookup.models import Fingerprint
 from django_lookup.services.image_prep import hamming
 from django_lookup.services.image_service import QueryImage
 from django_lookup.services.query_parser import ParsedQuery
-from django_lookup.settings import get_thresholds
+from django_lookup.settings import get_name_alt_languages, get_thresholds
 
 # --- weights (research r02 §1 — binding) ---
 WEIGHTS: dict[str, int] = {
@@ -189,9 +189,9 @@ def _trigram_score(similarity: float) -> int:
 
 
 def _candidate_names(candidate: Fingerprint) -> list[str]:
-    """`name_norm` first, then each indexed translation (`name_alt_norm`, empty unless
-    LOOKUP_NAME_ALT_LANGUAGES is set)."""
-    alternatives = (candidate.name_alt_norm or "").split(ALT_NAME_SEPARATOR)
+    """`name_norm` first, then each indexed translation (`name_alt_norm`) while LOOKUP_NAME_ALT_LANGUAGES is set:
+    the same gate as the blocking leg, so rows indexed before it was switched off score by `name_norm` alone."""
+    alternatives = candidate.name_alt_norm.split(ALT_NAME_SEPARATOR) if get_name_alt_languages() else []
     return [name for name in (candidate.name_norm, *alternatives) if name]
 
 
