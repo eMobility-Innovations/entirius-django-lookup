@@ -1,6 +1,6 @@
 [project]
 name = "entirius-django-lookup"
-version = "0.5.1"
+version = "0.6.0"
 description = "Product lookup and deduplication module for Entirius: fingerprints, candidate search, match and review decisions"
 keywords = ["django", "deduplication", "product-matching", "pgvector", "ecommerce", "entirius"]
 classifiers = [
